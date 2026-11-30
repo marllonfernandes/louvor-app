@@ -110,6 +110,19 @@ const youtubeImportLimiter = rateLimit({
   message: { error: 'Limite de importação de playlists atingido. Aguarde alguns minutos.' }
 });
 
+// Rate Limiter para o endpoint MCP (120 requisições / 15 min por IP)
+const mcpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    jsonrpc: '2.0',
+    error: { code: -32029, message: 'Muitas requisições ao servidor MCP. Tente novamente mais tarde.' },
+    id: null
+  }
+});
+
 app.use(express.json({ limit: '1mb' }));
 
 // Mascara tokens sensíveis na query string antes de registrar logs HTTP
@@ -308,7 +321,7 @@ function isMcpAuthorized(req: Request): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-app.all('/mcp', async (req: Request, res: Response) => {
+app.all('/mcp', mcpLimiter, async (req: Request, res: Response) => {
   if (!isMcpAuthorized(req)) {
     res.status(401).json({
       jsonrpc: '2.0',

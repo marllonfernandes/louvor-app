@@ -55,7 +55,9 @@ service cloud.firestore {
         isAdmin() ||
         (isEditorOrAdmin() && request.resource.data.get('systemRole', 'Viewer') == resource.data.get('systemRole', 'Viewer')) ||
         (request.auth.uid == userId && request.resource.data.get('systemRole', 'Viewer') == resource.data.get('systemRole', 'Viewer')) ||
-        (resource.data.keys().hasAny(['inviteToken']) && resource.data.inviteToken != null)
+        (resource.data.keys().hasAny(['inviteToken']) &&
+         resource.data.inviteToken != null &&
+         request.resource.data.get('systemRole', 'Viewer') == resource.data.get('systemRole', 'Viewer'))
       );
 
       // Exclusão permitida para Administradores ou remoção de convite pendente ao vincular
