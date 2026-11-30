@@ -16,7 +16,8 @@ export default defineConfig(({ mode }) => {
         registerType: 'prompt',
         includeAssets: ['icon.svg', 'apple-touch-icon-180x180.png', 'push-sw.js', 'badge-96x96.png', 'badge-72x72.png'],
         workbox: {
-          importScripts: ['push-sw.js']
+          importScripts: ['push-sw.js'],
+          navigateFallbackDenylist: [/^\/oauth\//, /^\/api\//, /^\/\.well-known\//, /^\/mcp$/]
         },
         manifest: {
           name: 'Louvor App - Ministério de Louvor',
