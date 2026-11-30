@@ -18,14 +18,23 @@ function escapeHtml(str: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function safeJsonForScript(obj: unknown): string {
+  return JSON.stringify(obj)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 export function renderAuthorizePage(params: AuthorizePageParams): string {
-  const safeConfig = JSON.stringify({
+  const safeConfig = safeJsonForScript({
     apiKey: params.firebaseApiKey,
     authDomain: `${params.firebaseProjectId}.firebaseapp.com`,
     projectId: params.firebaseProjectId,
   });
 
-  const safeOAuthParams = JSON.stringify({
+  const safeOAuthParams = safeJsonForScript({
     client_id: params.clientId,
     redirect_uri: params.redirectUri,
     state: params.state,

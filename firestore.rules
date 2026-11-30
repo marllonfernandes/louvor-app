@@ -17,53 +17,71 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    function isActiveMember() {
+      return hasUserData() && getUserData().get('active', true) != false;
+    }
+
     function isAdmin() {
-      return hasUserData() && getUserData().get('systemRole', 'Viewer') == 'Admin';
+      return isActiveMember() && getUserData().get('systemRole', 'Viewer') == 'Admin';
     }
 
     function isEditorOrAdmin() {
-      return hasUserData() && (
+      return isActiveMember() && (
         getUserData().get('systemRole', 'Viewer') in ['Admin', 'Editor'] ||
         (getUserData().keys().hasAny(['roles']) && getUserData().roles.hasAny(['Líder'])) ||
         (getUserData().keys().hasAny(['role']) && getUserData().role == 'Líder')
       );
     }
 
+    function hasNoLeaderRole(data) {
+      return data.get('role', 'Membro') != 'Líder' &&
+        (!data.keys().hasAny(['roles']) || !data.roles.hasAny(['Líder']));
+    }
+
     // =========================================================================
     // COLEÇÃO: USERS (Integrantes / Membros do Ministério)
     // =========================================================================
     match /users/{userId} {
-      // Qualquer integrante autenticado pode visualizar os membros da equipe
+      // Leitura permitida para integrantes ativos ou durante o fluxo de vinculação de conta
       allow read: if isAuthenticated();
       
       // Permitir criação:
       // 1. Administrador (pode criar qualquer perfil com qualquer systemRole)
-      // 2. Líder/Editor (pode convidar/adicionar membro com systemRole Viewer)
-      // 3. O próprio usuário autenticado no primeiro login vinculando seu perfil
+      // 2. Líder/Editor (pode convidar/adicionar membro apenas com systemRole Viewer e sem papel Líder)
+      // 3. O próprio usuário autenticado no primeiro login (apenas como Viewer e sem papel Líder)
       allow create: if isAuthenticated() && (
         isAdmin() ||
-        (isEditorOrAdmin() && request.resource.data.get('systemRole', 'Viewer') == 'Viewer') ||
-        request.auth.uid == userId
+        (isEditorOrAdmin() &&
+          request.resource.data.get('systemRole', 'Viewer') == 'Viewer' &&
+          hasNoLeaderRole(request.resource.data)) ||
+        (request.auth.uid == userId &&
+          request.resource.data.get('systemRole', 'Viewer') == 'Viewer' &&
+          hasNoLeaderRole(request.resource.data))
       );
       
       // Permitir atualização:
       // 1. Administrador (pode alterar dados e promover/rebaixar papéis)
       // 2. Líder/Editor (pode atualizar dados cadastrais sem alterar o systemRole)
-      // 3. O próprio usuário (pode atualizar seus dados sem auto-promoção de systemRole)
-      // 4. Vinculação de convite pendente por token
+      // 3. O próprio usuário (pode atualizar seus dados sem alterar systemRole, role, roles, active ou uid)
+      // 4. Atualização de pushSubscriptions em documento de convite ainda não vinculado
       allow update: if isAuthenticated() && (
         isAdmin() ||
-        (isEditorOrAdmin() && request.resource.data.get('systemRole', 'Viewer') == resource.data.get('systemRole', 'Viewer')) ||
-        (request.auth.uid == userId && request.resource.data.get('systemRole', 'Viewer') == resource.data.get('systemRole', 'Viewer')) ||
+        (isEditorOrAdmin() &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['systemRole'])) ||
+        (request.auth.uid == userId &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['systemRole', 'role', 'roles', 'active', 'uid'])) ||
         (resource.data.keys().hasAny(['inviteToken']) &&
-         resource.data.inviteToken != null &&
-         request.resource.data.get('systemRole', 'Viewer') == resource.data.get('systemRole', 'Viewer'))
+          resource.data.inviteToken != null &&
+          !resource.data.keys().hasAny(['uid']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pushSubscriptions', 'avatar', 'uid']))
       );
 
-      // Exclusão permitida para Administradores ou remoção de convite pendente ao vincular
+      // Exclusão permitida apenas para Administradores ou limpeza de convite pendente sem uid vinculado
       allow delete: if isAuthenticated() && (
         isAdmin() ||
-        (resource.data.keys().hasAny(['inviteToken']) && resource.data.inviteToken != null)
+        (resource.data.keys().hasAny(['inviteToken']) &&
+          resource.data.inviteToken != null &&
+          !resource.data.keys().hasAny(['uid']))
       );
     }
 
@@ -71,12 +89,12 @@ service cloud.firestore {
     // COLEÇÃO: EVENTS (Escalas e Cultos)
     // =========================================================================
     match /events/{eventId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveMember();
       allow create: if isEditorOrAdmin();
       
-      // Permite edição completa para Líderes/Admins e atualização de presença/justificativa/músicas para qualquer integrante
+      // Permite edição completa para Líderes/Admins e atualização de presença/justificativa/músicas para integrantes ativos
       allow update: if isEditorOrAdmin() || (
-        isAuthenticated() && 
+        isActiveMember() && 
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmed', 'justifications', 'songItems', 'songIds'])
       );
       
@@ -87,7 +105,7 @@ service cloud.firestore {
     // COLEÇÃO: SONGS (Repertório Musical Oficial)
     // =========================================================================
     match /songs/{songId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveMember();
       allow create, update: if isEditorOrAdmin();
       allow delete: if isAdmin();
     }
@@ -96,7 +114,7 @@ service cloud.firestore {
     // COLEÇÃO: TEAMS (Equipes / Grupos de Louvor)
     // =========================================================================
     match /teams/{teamId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveMember();
       allow create, update: if isEditorOrAdmin();
       allow delete: if isAdmin();
     }
@@ -105,12 +123,12 @@ service cloud.firestore {
     // COLEÇÃO: ADOPTION_SONGS (Músicas para Adoção / Votação)
     // =========================================================================
     match /adoption_songs/{adoptionId} {
-      allow read: if isAuthenticated();
-      // Qualquer integrante autenticado pode sugerir músicas
-      allow create: if isAuthenticated();
+      allow read: if isActiveMember();
+      // Qualquer integrante ativo pode sugerir músicas
+      allow create: if isActiveMember();
       // Integrantes comuns só podem votar (votes); Líderes/Admins podem homologar/rejeitar/editar
       allow update: if isEditorOrAdmin() || (
-        isAuthenticated() &&
+        isActiveMember() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
       );
       // Apenas Líderes e Administradores podem excluir sugestões
@@ -121,11 +139,11 @@ service cloud.firestore {
     // COLEÇÃO: NOTIFICATIONS (Central de Notificações em Tempo Real)
     // =========================================================================
     match /notifications/{notificationId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
+      allow read: if isActiveMember();
+      allow create: if isActiveMember();
       // Integrantes só podem marcar como lida (readBy); Líderes/Admins podem editar/excluir
       allow update: if isEditorOrAdmin() || (
-        isAuthenticated() &&
+        isActiveMember() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
       );
       allow delete: if isEditorOrAdmin();
@@ -135,7 +153,7 @@ service cloud.firestore {
     // COLEÇÃO: NOTICES (Mural de Avisos da Equipe)
     // =========================================================================
     match /notices/{noticeId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveMember();
       allow create, update, delete: if isEditorOrAdmin();
     }
 
@@ -143,7 +161,7 @@ service cloud.firestore {
     // COLEÇÃO: SETTINGS (Configurações Gerais da Igreja / Ministério)
     // =========================================================================
     match /settings/{settingId} {
-      allow read: if isAuthenticated();
+      allow read: if isActiveMember();
       allow create, update, delete: if isEditorOrAdmin();
     }
   }

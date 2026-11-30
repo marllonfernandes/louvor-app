@@ -199,11 +199,19 @@ export function isValidRedirectUri(redirectUri: string, allowlist: string[]): bo
       parsed.protocol === 'http:' &&
       (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
     if (!isHttps && !isLocalhost) return false;
+    if (parsed.username || parsed.password) return false;
 
     if (allowlist.length > 0) {
-      return allowlist.some((allowed) => redirectUri === allowed || redirectUri.startsWith(allowed));
+      return allowlist.some((allowed) => {
+        try {
+          const allowedUrl = new URL(allowed);
+          return parsed.origin === allowedUrl.origin && parsed.pathname === allowedUrl.pathname;
+        } catch {
+          return false;
+        }
+      });
     }
-    return true;
+    return process.env.NODE_ENV !== 'production';
   } catch {
     return false;
   }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { renderAuthorizePage } from '../authorizePage.js';
 import {
   consumeAuthorizationCode,
   createAuthorizationCode,
@@ -78,4 +79,34 @@ test('OAuth 2.1: validação de redirect_uri', () => {
     ),
     true
   );
+  // Prevenção contra bypass por prefixo
+  assert.equal(
+    isValidRedirectUri(
+      'https://gemini.google.com/oauth/callback.evil.com',
+      ['https://gemini.google.com/oauth/callback']
+    ),
+    false
+  );
+  assert.equal(
+    isValidRedirectUri(
+      'https://gemini.google.com/oauth/callback/extra',
+      ['https://gemini.google.com/oauth/callback']
+    ),
+    false
+  );
+});
+
+test('OAuth 2.1: renderAuthorizePage escapa </script> contra Reflected XSS', () => {
+  const html = renderAuthorizePage({
+    firebaseApiKey: 'AIzaTestKey',
+    firebaseProjectId: 'proj',
+    clientId: 'client-1',
+    redirectUri: 'https://gemini.google.com/oauth/callback',
+    state: '</script><script>alert(1)</script>',
+    codeChallenge: 'abc',
+    codeChallengeMethod: 'S256',
+    scope: 'louvor:read</script>',
+  });
+  assert.equal(html.includes('</script><script>'), false);
+  assert.equal(html.includes('\\u003c/script\\u003e'), true);
 });
