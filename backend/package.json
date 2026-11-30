@@ -10,7 +10,7 @@
     "start": "node dist/server.js",
     "mcp:stdio": "tsx src/mcp/stdio.ts",
     "mcp:start": "node dist/mcp/stdio.js",
-    "test": "node --test dist/mcp/__tests__/mcp.test.js"
+    "test": "node --test dist/mcp/__tests__/mcp.test.js dist/oauth/__tests__/oauth.test.js"
   },
   "dependencies": {
     "@louvor/shared": "file:../shared",

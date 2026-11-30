@@ -1,5 +1,4 @@
 import express, { Request, Response } from 'express';
-import crypto from 'node:crypto';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -20,6 +19,8 @@ import {
 } from './webPush.js';
 import { createLouvorMcpServer } from './mcp/createServer.js';
 import { fetchYouTubePlaylist } from './mcp/domainUtils.js';
+import { createOAuthRouter, getRequestBaseUrl } from './oauth/routes.js';
+import { getOAuthClientConfig, safeEqual, verifyOAuthAccessToken } from './oauth/tokens.js';
 
 // Carrega variáveis de ambiente (.env) se existirem
 dotenv.config();
@@ -31,6 +32,7 @@ const __dirname = path.dirname(__filename);
 // 1. CONFIGURAÇÕES & TIPOS
 // -----------------------------------------------------------------------------
 const app = express();
+app.set('trust proxy', 1);
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = '0.0.0.0';
 
@@ -124,6 +126,7 @@ const mcpLimiter = rateLimit({
 });
 
 app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 
 // Mascara tokens sensíveis na query string antes de registrar logs HTTP
 morgan.token('url', (req) => {
@@ -301,31 +304,49 @@ app.post('/api/push/send', async (req: Request, res: Response): Promise<void> =>
 });
 
 // -----------------------------------------------------------------------------
-// 4.3 ENDPOINT MCP (STREAMABLE HTTP / SSE)
+// 4.3 ENDPOINTS OAUTH 2.1 (DISCOVERY, AUTHORIZE, TOKEN)
+// -----------------------------------------------------------------------------
+app.use(createOAuthRouter());
+
+// -----------------------------------------------------------------------------
+// 4.4 ENDPOINT MCP (STREAMABLE HTTP / SSE)
 // -----------------------------------------------------------------------------
 function isMcpAuthorized(req: Request): boolean {
-  const expectedKey = process.env.MCP_API_KEY?.trim();
-  if (!expectedKey) return true;
+  const oauthCfg = getOAuthClientConfig();
+  const expectedKey = process.env.MCP_API_KEY?.trim() || '';
 
   const authHeader = req.headers.authorization || '';
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  const apiKeyHeader = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
-  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
-  const queryApiKey = typeof req.query.api_key === 'string' ? req.query.api_key.trim() : '';
-  const provided = bearerToken || apiKeyHeader || queryToken || queryApiKey;
 
-  if (!provided) return false;
-  const a = Buffer.from(provided, 'utf8');
-  const b = Buffer.from(expectedKey, 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  if (bearerToken && verifyOAuthAccessToken(bearerToken)) {
+    return true;
+  }
+
+  if (expectedKey) {
+    const apiKeyHeader = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const queryApiKey = typeof req.query.api_key === 'string' ? req.query.api_key.trim() : '';
+    const provided = bearerToken || apiKeyHeader || queryToken || queryApiKey;
+    return Boolean(provided && safeEqual(provided, expectedKey));
+  }
+
+  // Sem MCP_API_KEY nem OAuth configurado -> modo aberto para desenvolvimento local
+  return !oauthCfg.enabled;
 }
 
 app.all('/mcp', mcpLimiter, async (req: Request, res: Response) => {
   if (!isMcpAuthorized(req)) {
+    const oauthCfg = getOAuthClientConfig();
+    if (oauthCfg.enabled) {
+      const baseUrl = getRequestBaseUrl(req);
+      res.setHeader(
+        'WWW-Authenticate',
+        `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`
+      );
+    }
     res.status(401).json({
       jsonrpc: '2.0',
-      error: { code: -32001, message: 'Unauthorized: Bearer token ou x-api-key inválido.' },
+      error: { code: -32001, message: 'Unauthorized: Bearer OAuth token ou chave MCP inválida.' },
       id: null
     });
     return;
@@ -363,9 +384,14 @@ if (fs.existsSync(publicPath)) {
   console.log(`📁 Servindo frontend estático a partir de: ${publicPath}`);
   app.use(express.static(publicPath));
 
-  // Roteamento SPA: Qualquer rota não reconhecida pela API entrega index.html
+  // Roteamento SPA: Qualquer rota não reconhecida pela API/MCP/OAuth entrega index.html
   app.get('*', (req: Request, res: Response, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/mcp')) {
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/mcp') ||
+      req.path.startsWith('/oauth') ||
+      req.path.startsWith('/.well-known')
+    ) {
       return next();
     }
     const indexPath = path.join(publicPath, 'index.html');
