@@ -3,13 +3,22 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(({ mode }) => {
+  const isProd = mode === 'production';
 
   return {
+    esbuild: {
+      pure: isProd ? ['console.debug'] : [],
+      drop: isProd ? ['debugger'] : []
+    },
     plugins: [
       react(),
       VitePWA({
         registerType: 'prompt',
-        includeAssets: ['icon.svg', 'apple-touch-icon-180x180.png'],
+        includeAssets: ['icon.svg', 'apple-touch-icon-180x180.png', 'push-sw.js', 'badge-96x96.png', 'badge-72x72.png'],
+        workbox: {
+          importScripts: ['push-sw.js'],
+          navigateFallbackDenylist: [/^\/oauth\//, /^\/api\//, /^\/\.well-known\//, /^\/mcp$/]
+        },
         manifest: {
           name: 'Louvor App - Ministério de Louvor',
           short_name: 'Louvor App',
@@ -28,7 +37,13 @@ export default defineConfig(({ mode }) => {
     ],
     server: {
       port: 5173,
-      host: true
+      host: true,
+      proxy: {
+        '/api': {
+          target: 'http://localhost:8080',
+          changeOrigin: true
+        }
+      }
     },
     preview: {
       port: 8080,

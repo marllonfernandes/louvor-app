@@ -2,52 +2,74 @@ import React, { useState, useEffect } from 'react';
 import { MobileContainer } from './components/layout/MobileContainer';
 import { Header } from './components/layout/Header';
 import { BottomNav } from './components/layout/BottomNav';
+import { HomeView } from './components/home/HomeView';
 import { AgendaView } from './components/agenda/AgendaView';
 import { PlaylistView } from './components/playlist/PlaylistView';
 import { TeamView } from './components/team/TeamView';
 import { MetricsView } from './components/metrics/MetricsView';
+import { LiveStageChordModal } from './components/stage/LiveStageChordModal';
 import { SettingsModal } from './components/settings/SettingsModal';
+import { NotificationCenterModal } from './components/notifications/NotificationCenterModal';
 import { ToastContainer, ToastMessage } from './components/ui/Toast';
+import { AppLoadingSkeleton } from './components/ui/Skeleton';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginView } from './components/auth/LoginView';
 import { ReloadPrompt } from './components/pwa/ReloadPrompt';
+import { appLogger } from './utils/logger';
+import { useMinistryData } from './hooks/useMinistryData';
 import { 
-  subscribeToEvents, 
   saveEvent, 
   saveBatchEvents,
   updateEventStatus, 
   deleteEvent,
-  subscribeToSongs, 
   saveSong, 
   saveBatchSongs,
   deleteSong,
-  subscribeToAdoptionSongs,
+  deleteRepertoireGroup,
+  assignSongsToGroup,
   saveAdoptionSong,
   voteAdoptionSong,
   approveAdoptionSong,
   rejectAdoptionSong,
   deleteAdoptionSong,
-  subscribeToMembers, 
   saveMember, 
   deleteMember, 
-  subscribeToTeams, 
   saveTeam, 
-  deleteTeam 
+  deleteTeam,
+  saveNotice,
+  deleteNotice,
+  togglePinNotice,
+  saveChurchSettings
 } from './services/firestoreService';
-import { WorshipEvent, Song, Member, Team, TabType, ConfirmationStatus, AdoptionSong } from './types';
+import {
+  syncExistingPushSubscription,
+  notifyEventSaved,
+  notifyPresenceChanged
+} from './services/notificationService';
+import { isSamePersonName } from './utils/avatar';
+import { createShareNoticeWhatsAppLink } from './utils/whatsapp';
+import { WorshipEvent, Song, Member, Team, TabType, ConfirmationStatus, AdoptionSong, TeamNotice, ChurchSettings } from './types';
 
 export function AppContent() {
   const { currentUser, userProfile, loading } = useAuth();
-  const [activeTab, setActiveTab] = useState<TabType>('agenda');
-  const [events, setEvents] = useState<WorshipEvent[]>([]);
-  const [songs, setSongs] = useState<Song[]>([]);
-  const [adoptionSongs, setAdoptionSongs] = useState<AdoptionSong[]>([]);
-  const [members, setMembers] = useState<Member[]>([]);
-  const [teams, setTeams] = useState<Team[]>([]);
+  const [activeTab, setActiveTab] = useState<TabType>('inicio');
+  const {
+    events,
+    songs,
+    adoptionSongs,
+    members,
+    teams,
+    notices,
+    churchSettings,
+    notifications,
+  } = useMinistryData(currentUser);
   
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [selectedSongFromEvent, setSelectedSongFromEvent] = useState<Song | null>(null);
+  const [selectedEventFromNotification, setSelectedEventFromNotification] = useState<WorshipEvent | null>(null);
+  const [selectedStageSong, setSelectedStageSong] = useState<Song | null>(null);
 
   const addToast = (title: string, description?: string, type: 'success' | 'error' | 'info' = 'success') => {
     const id = `toast_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
@@ -58,34 +80,67 @@ export function AppContent() {
     setToasts(prev => prev.filter(t => t.id !== id));
   };
 
-  // Assinatura reativa aos dados (Firestore / Local fallback)
+  // Sincroniza silenciosamente a assinatura Push do aparelho quando o perfil e os membros carregam
   useEffect(() => {
-    if (!currentUser) return; // Só tenta buscar dados do Firestore após estar autenticado
+    if (userProfile && members.length > 0) {
+      syncExistingPushSubscription(userProfile, members);
+    }
+  }, [userProfile, members]);
 
-    const unsubEvents = subscribeToEvents(data => setEvents(data));
-    const unsubSongs = subscribeToSongs(data => setSongs(data));
-    const unsubAdoptionSongs = subscribeToAdoptionSongs(data => setAdoptionSongs(data));
-    const unsubMembers = subscribeToMembers(data => setMembers(data));
-    const unsubTeams = subscribeToTeams(data => setTeams(data));
+  // Abre o evento diretamente caso o usuário toque em uma notificação Push (via URL ?eventId=... ou mensagem do Service Worker)
+  useEffect(() => {
+    if (events.length === 0) return;
 
-    return () => {
-      unsubEvents();
-      unsubSongs();
-      unsubAdoptionSongs();
-      unsubMembers();
-      unsubTeams();
+    const params = new URLSearchParams(window.location.search);
+    const eventIdParam = params.get('eventId');
+    if (eventIdParam) {
+      const target = events.find(e => e.id === eventIdParam);
+      if (target) {
+        setActiveTab('agenda');
+        setSelectedEventFromNotification(target);
+      }
+      params.delete('eventId');
+      const newSearch = params.toString();
+      window.history.replaceState(
+        {},
+        document.title,
+        window.location.pathname + (newSearch ? `?${newSearch}` : '')
+      );
+    }
+
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OPEN_EVENT_FROM_NOTIFICATION' && event.data?.eventId) {
+        const target = events.find(e => e.id === event.data.eventId);
+        if (target) {
+          setActiveTab('agenda');
+          setSelectedEventFromNotification(target);
+        }
+      }
     };
-  }, [currentUser]);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', handleSwMessage);
+      return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    }
+  }, [events]);
 
   // Handlers para Agenda
   const handleSaveEvent = async (newEvent: Omit<WorshipEvent, 'id'> & { id?: string }) => {
     try {
       const isEditing = Boolean(newEvent.id);
-      await saveEvent(newEvent);
+      const previousEvent = newEvent.id ? events.find(e => e.id === newEvent.id) : undefined;
+      const savedId = await saveEvent(newEvent);
+      const savedEventObj: WorshipEvent = { ...newEvent, id: savedId };
+
       addToast(
         isEditing ? 'Evento Atualizado' : 'Evento Criado', 
         isEditing ? 'As alterações na escala foram salvas com sucesso!' : 'Novo culto/ensaio adicionado à agenda!', 
         'success'
+      );
+
+      // Dispara notificação no celular dos membros escalados (mesmo com app fechado) + Sininho
+      notifyEventSaved(previousEvent, savedEventObj, members, userProfile?.name).catch(err =>
+        appLogger.warn('NOTIFICACOES', 'Falha ao notificar mudança no evento', err)
       );
     } catch (err) {
       addToast('Erro', 'Não foi possível salvar o evento.', 'error');
@@ -110,6 +165,13 @@ export function AppContent() {
       await updateEventStatus(eventId, memberName, status, justification);
       const statusLabels = { accepted: 'Confirmado ✅', declined: 'Recusado ❌', pending: 'Pendente ⏳' };
       addToast('Presença Atualizada', `${memberName}: ${statusLabels[status]}`, 'info');
+
+      const targetEvent = events.find(e => e.id === eventId);
+      if (targetEvent) {
+        notifyPresenceChanged(targetEvent, memberName, status, justification, members).catch(err =>
+          appLogger.warn('NOTIFICACOES', 'Falha ao notificar mudança de presença', err)
+        );
+      }
     } catch (err) {
       addToast('Erro', 'Falha ao atualizar status.', 'error');
     }
@@ -142,11 +204,20 @@ export function AppContent() {
   const handleSaveBatchSongs = async (songsList: Omit<Song, 'id'>[]) => {
     try {
       const count = await saveBatchSongs(songsList);
-      addToast(
-        'Playlist Importada', 
-        `${count} novas canções foram adicionadas ao repertório com sucesso!`, 
-        'success'
-      );
+      const groupName = songsList.find(s => s.group?.trim())?.group?.trim();
+      if (groupName) {
+        addToast(
+          'Playlist Importada com Grupo', 
+          `${count} novas canções foram adicionadas e organizadas no grupo "${groupName}"!`, 
+          'success'
+        );
+      } else {
+        addToast(
+          'Playlist Importada', 
+          `${count} novas canções foram adicionadas ao repertório com sucesso!`, 
+          'success'
+        );
+      }
     } catch (err) {
       addToast('Erro', 'Falha ao importar playlist.', 'error');
     }
@@ -158,6 +229,50 @@ export function AppContent() {
       addToast('Música Removida', 'Canção removida do repertório.', 'info');
     } catch (err) {
       addToast('Erro', 'Falha ao excluir música.', 'error');
+    }
+  };
+
+  const handleDeleteGroup = async (groupName: string, deleteSongsToo: boolean) => {
+    try {
+      const { affectedCount } = await deleteRepertoireGroup(groupName, deleteSongsToo);
+      if (deleteSongsToo) {
+        addToast(
+          'Grupo e Áudios Excluídos', 
+          `O grupo "${groupName}" e ${affectedCount} música(s) foram excluídos do repertório.`, 
+          'info'
+        );
+      } else {
+        addToast(
+          'Grupo Excluído', 
+          `O grupo "${groupName}" foi removido. As ${affectedCount} música(s) continuam no repertório.`, 
+          'success'
+        );
+      }
+    } catch (err) {
+      addToast('Erro', 'Falha ao excluir grupo de repertório.', 'error');
+    }
+  };
+
+  const handleSaveGroup = async (groupName: string, selectedSongIds: string[]) => {
+    try {
+      // 1. Desvincula músicas que pertenciam ao grupo mas foram desmarcadas
+      const songsToUnlink = songs.filter(s => s.group === groupName && !selectedSongIds.includes(s.id));
+      for (const s of songsToUnlink) {
+        await saveSong({ ...s, group: undefined });
+      }
+
+      // 2. Vincula músicas selecionadas ao grupo
+      if (selectedSongIds.length > 0) {
+        await assignSongsToGroup(selectedSongIds, groupName);
+      }
+
+      addToast(
+        'Grupo Atualizado', 
+        `Grupo "${groupName}" salvo com ${selectedSongIds.length} música(s)!`, 
+        'success'
+      );
+    } catch (err) {
+      addToast('Erro', 'Falha ao salvar grupo de repertório.', 'error');
     }
   };
 
@@ -288,22 +403,71 @@ export function AppContent() {
     }
   };
 
+  // Handlers para o Mural da Equipe
+  const handleSaveNotice = async (notice: Omit<TeamNotice, 'id'> & { id?: string }, shareWhatsApp = false) => {
+    try {
+      const isEditing = Boolean(notice.id);
+      const savedId = await saveNotice(notice);
+      addToast(
+        isEditing ? 'Aviso Atualizado' : 'Aviso Publicado',
+        isEditing ? 'O comunicado do mural foi alterado.' : 'Novo comunicado adicionado ao mural da equipe!',
+        'success'
+      );
+
+      if (shareWhatsApp) {
+        const fullNotice: TeamNotice = {
+          ...notice,
+          id: savedId,
+          createdAt: notice.createdAt || Date.now()
+        };
+        const waUrl = createShareNoticeWhatsAppLink(fullNotice);
+        window.open(waUrl, '_blank');
+      }
+    } catch (err) {
+      addToast('Erro', 'Não foi possível salvar o aviso no mural.', 'error');
+    }
+  };
+
+  const handleDeleteNotice = async (noticeId: string) => {
+    try {
+      await deleteNotice(noticeId);
+      addToast('Aviso Removido', 'O comunicado foi removido do mural.', 'info');
+    } catch (err) {
+      addToast('Erro', 'Falha ao excluir o aviso.', 'error');
+    }
+  };
+
+  const handleTogglePinNotice = async (noticeId: string, currentPinned?: boolean) => {
+    try {
+      await togglePinNotice(noticeId, currentPinned);
+      addToast('Mural Atualizado', currentPinned ? 'Aviso desafixado.' : 'Aviso fixado no topo do mural!', 'info');
+    } catch (err) {
+      addToast('Erro', 'Falha ao alterar fixação do aviso.', 'error');
+    }
+  };
+
   const handleSelectSongFromEvent = (song: Song) => {
     setSelectedSongFromEvent(song);
     setActiveTab('playlist');
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
-      </div>
-    );
+    return <AppLoadingSkeleton />;
   }
 
   if (!currentUser || !userProfile) {
     return <LoginView />;
   }
+
+  const isLeaderOrAdmin = ['Admin', 'Editor'].includes(userProfile?.systemRole || '');
+  const unreadNotificationsCount = notifications.filter(n => {
+    const isForUser =
+      isLeaderOrAdmin ||
+      n.targetMembers.includes('*') ||
+      n.targetMembers.some(t => isSamePersonName(t, userProfile.name));
+    if (!isForUser) return false;
+    return !n.readBy.some(r => isSamePersonName(r, userProfile.name));
+  }).length;
 
   return (
     <MobileContainer>
@@ -311,7 +475,13 @@ export function AppContent() {
       <ToastContainer toasts={toasts} onDismiss={removeToast} />
 
       {/* Top Header */}
-      <Header onOpenSettings={() => setIsSettingsOpen(true)} />
+      <Header
+        activeTab={activeTab}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenNotifications={() => setIsNotificationsOpen(true)}
+        unreadNotificationsCount={unreadNotificationsCount}
+        churchName={churchSettings.churchName}
+      />
 
       {/* Conteúdo com Scroll Nativo Confinado e Fluido */}
       <main 
@@ -320,6 +490,28 @@ export function AppContent() {
           WebkitOverflowScrolling: 'touch'
         }}
       >
+        {activeTab === 'inicio' && (
+          <HomeView
+            events={events}
+            songs={songs}
+            members={members}
+            notices={notices}
+            onSelectEvent={(ev) => {
+              setActiveTab('agenda');
+              setSelectedEventFromNotification(ev);
+            }}
+            onSelectSong={handleSelectSongFromEvent}
+            onOpenStageSong={(s) => setSelectedStageSong(s)}
+            onStatusChange={handleStatusChange}
+            onChangeTab={setActiveTab}
+            onOpenNotifications={() => setIsNotificationsOpen(true)}
+            unreadNotificationsCount={unreadNotificationsCount}
+            onSaveNotice={handleSaveNotice}
+            onDeleteNotice={handleDeleteNotice}
+            onTogglePinNotice={handleTogglePinNotice}
+          />
+        )}
+
         {activeTab === 'agenda' && (
           <AgendaView
             events={events}
@@ -331,6 +523,8 @@ export function AppContent() {
             onBatchSaveEvents={handleBatchSaveEvents}
             onDeleteEvent={handleDeleteEvent}
             onSelectSong={handleSelectSongFromEvent}
+            selectedEventFromNotification={selectedEventFromNotification}
+            onClearSelectedEventFromNotification={() => setSelectedEventFromNotification(null)}
           />
         )}
 
@@ -347,8 +541,11 @@ export function AppContent() {
             onApproveAdoptionSong={handleApproveAdoptionSong}
             onRejectAdoptionSong={handleRejectAdoptionSong}
             onDeleteAdoptionSong={handleDeleteAdoptionSong}
+            onDeleteGroup={handleDeleteGroup}
+            onSaveGroup={handleSaveGroup}
             selectedSongFromEvent={selectedSongFromEvent}
             onClearSelectedSong={() => setSelectedSongFromEvent(null)}
+            onOpenStageSong={(s) => setSelectedStageSong(s)}
           />
         )}
 
@@ -374,6 +571,16 @@ export function AppContent() {
         )}
       </main>
 
+      {/* Cifra ao Vivo no Palco (Live Stage Chord Mode) */}
+      <LiveStageChordModal
+        isOpen={Boolean(selectedStageSong)}
+        onClose={() => setSelectedStageSong(null)}
+        song={selectedStageSong}
+        setlistSongs={songs}
+        onSelectSong={setSelectedStageSong}
+        stageMembers={members}
+      />
+
       {/* Navegação Inferior Nativa */}
       <BottomNav
         activeTab={activeTab}
@@ -382,11 +589,29 @@ export function AppContent() {
         songCount={songs.length}
       />
 
+      {/* Modal de Central de Notificações & Ativação de Push no Celular */}
+      <NotificationCenterModal
+        isOpen={isNotificationsOpen}
+        onClose={() => setIsNotificationsOpen(false)}
+        notifications={notifications}
+        members={members}
+        events={events}
+        onSelectEvent={(ev) => {
+          setActiveTab('agenda');
+          setSelectedEventFromNotification(ev);
+        }}
+        onShowToast={addToast}
+      />
+
       {/* Modal de Configurações / Status Cloud Run */}
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         onShowToast={addToast}
+        churchSettings={churchSettings}
+        onSaveChurchSettings={async (settings) => {
+          await saveChurchSettings(settings);
+        }}
       />
 
       <ReloadPrompt />

@@ -7,6 +7,20 @@ import morgan from 'morgan';
 import dotenv from 'dotenv';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import { applicationDefault, cert, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import {
+  getVapidPublicKey,
+  isWebPushConfigured,
+  sendWebPushNotification,
+  PushSubscriptionData,
+  PushNotificationPayload
+} from './webPush.js';
+import { createLouvorMcpServer } from './mcp/createServer.js';
+import { fetchYouTubePlaylist } from './mcp/domainUtils.js';
+import { createOAuthRouter, getRequestBaseUrl } from './oauth/routes.js';
+import { getOAuthClientConfig, safeEqual, verifyOAuthAccessToken } from './oauth/tokens.js';
 
 // Carrega variáveis de ambiente (.env) se existirem
 dotenv.config();
@@ -18,54 +32,36 @@ const __dirname = path.dirname(__filename);
 // 1. CONFIGURAÇÕES & TIPOS
 // -----------------------------------------------------------------------------
 const app = express();
+app.set('trust proxy', 1);
 const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = '0.0.0.0';
 
 // -----------------------------------------------------------------------------
-// 2. UTILITÁRIOS
-// -----------------------------------------------------------------------------
-function cleanSongTitle(text: string): string {
-  return text
-    .replace(/[\(\[\{]?(vídeo oficial|video oficial|clipe oficial|official video|official music video|audio oficial|áudio oficial|ao vivo|live session|live|acústico|acoustic|lyric video|letra|legendado)[\)\]\}]?/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
-}
-
-function parseSongTitleAndArtist(rawTitle: string, authorName: string = ''): { title: string; artist: string } {
-  const cleaned = cleanSongTitle(rawTitle);
-
-  const separators = [' - ', ' – ', ' — ', ' | ', ' // ', ' : '];
-  for (const sep of separators) {
-    if (cleaned.includes(sep)) {
-      const parts = cleaned.split(sep).map(p => p.trim()).filter(Boolean);
-      if (parts.length >= 2) {
-        return {
-          artist: parts[0],
-          title: parts.slice(1).join(' - ')
-        };
-      }
-    }
-  }
-
-  const cleanedAuthor = authorName
-    .replace(/ - Topic$/i, '')
-    .replace(/ Oficial$/i, '')
-    .replace(/ Canal Oficial$/i, '')
-    .trim();
-
-  return {
-    title: cleaned || rawTitle,
-    artist: cleanedAuthor || 'Artista'
-  };
-}
-
-// -----------------------------------------------------------------------------
-// 3. MIDDLEWARES DE SEGURANÇA & PADRÃO
+// 2. MIDDLEWARES DE SEGURANÇA & PADRÃO
 // -----------------------------------------------------------------------------
 // Headers de segurança HTTP (HSTS, X-Content-Type-Options, etc.)
 // NOTA: crossOriginOpenerPolicy deve ser 'same-origin-allow-popups' para permitir o popup de autenticação do Google/Firebase
 app.use(helmet({
-  contentSecurityPolicy: false,
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", 'https://apis.google.com', 'https://www.gstatic.com'],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      connectSrc: [
+        "'self'",
+        'https://*.googleapis.com',
+        'https://*.firebaseio.com',
+        'wss://*.firebaseio.com',
+        'https://identitytoolkit.googleapis.com',
+        'https://securetoken.googleapis.com'
+      ],
+      frameSrc: ["'self'", 'https://www.youtube.com', 'https://youtube.com', 'https://*.firebaseapp.com'],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'self'"]
+    }
+  },
   crossOriginEmbedderPolicy: false,
   crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' }
@@ -93,7 +89,8 @@ app.use(cors({
     }
     return callback(new Error('Bloqueado pela política de CORS da Louvor App API.'));
   },
-  credentials: true
+  credentials: true,
+  exposedHeaders: ['Mcp-Session-Id']
 }));
 
 // Rate Limiter Global para rotas de API (300 requisições / 15 min por IP)
@@ -115,7 +112,27 @@ const youtubeImportLimiter = rateLimit({
   message: { error: 'Limite de importação de playlists atingido. Aguarde alguns minutos.' }
 });
 
+// Rate Limiter para o endpoint MCP (120 requisições / 15 min por IP)
+const mcpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    jsonrpc: '2.0',
+    error: { code: -32029, message: 'Muitas requisições ao servidor MCP. Tente novamente mais tarde.' },
+    id: null
+  }
+});
+
 app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+
+// Mascara tokens sensíveis na query string antes de registrar logs HTTP
+morgan.token('url', (req) => {
+  const rawUrl = (req as Request).originalUrl || req.url || '/';
+  return rawUrl.replace(/([?&](?:token|api_key)=)[^&\s]+/gi, '$1[REDACTED]');
+});
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
 // Localização dos arquivos estáticos do frontend (public/)
@@ -138,7 +155,8 @@ app.get('/api/info', (_req: Request, res: Response) => {
     app: 'Louvor App - Ministério de Louvor',
     version: '1.0.0',
     status: 'online',
-    cloudRun: true
+    cloudRun: true,
+    mcpEndpoint: '/mcp'
   });
 });
 
@@ -153,133 +171,209 @@ app.get('/api/youtube/playlist', youtubeImportLimiter, async (req: Request, res:
       return;
     }
 
-    // Proteção contra payload excessivo (prevenção de DoS e consumo de recursos)
-    if (rawInput.length > 500) {
-      res.status(400).json({ error: 'URL ou ID da playlist excede o limite máximo permitido.' });
-      return;
-    }
-
-    // Extrai o ID da playlist
-    let playlistId = rawInput;
-    if (rawInput.includes('list=')) {
-      const match = rawInput.match(/list=([a-zA-Z0-9_-]+)/);
-      if (match) playlistId = match[1];
-    } else if (rawInput.includes('/playlist/')) {
-      const match = rawInput.match(/\/playlist\/([a-zA-Z0-9_-]+)/);
-      if (match) playlistId = match[1];
-    }
-
-    // Validação estrita de formato do playlistId (evita caracteres de injeção e abusos de caminho)
-    if (!/^[a-zA-Z0-9_-]{8,80}$/.test(playlistId)) {
-      res.status(400).json({ error: 'Formato de ID de playlist inválido.' });
-      return;
-    }
-
-    // 1. Tenta instâncias Invidious (JSON puro de alta velocidade)
-    const invidiousInstances = [
-      `https://inv.nadeko.net/api/v1/playlists/${encodeURIComponent(playlistId)}`,
-      `https://invidious.nerdvpn.de/api/v1/playlists/${encodeURIComponent(playlistId)}`,
-      `https://yt.artemislena.eu/api/v1/playlists/${encodeURIComponent(playlistId)}`
-    ];
-
-    for (const instUrl of invidiousInstances) {
-      try {
-        const invRes = await fetch(instUrl, {
-          signal: AbortSignal.timeout(4500),
-          headers: { 'Accept': 'application/json' }
-        });
-
-        if (invRes.ok) {
-          const invJson: any = await invRes.json();
-          if (invJson.videos && Array.isArray(invJson.videos) && invJson.videos.length > 0) {
-            const items = invJson.videos.map((v: any) => {
-              const { title, artist } = parseSongTitleAndArtist(v.title || '', v.author || '');
-              return {
-                videoId: v.videoId,
-                title,
-                artist,
-                url: `https://www.youtube.com/watch?v=${v.videoId}`,
-                thumbnailUrl: v.videoThumbnails?.slice(-1)[0]?.url || `https://img.youtube.com/vi/${v.videoId}/hqdefault.jpg`
-              };
-            });
-
-            res.status(200).json({
-              playlistId,
-              title: invJson.title || 'Playlist do YouTube',
-              total: items.length,
-              items
-            });
-            return;
-          }
-        }
-      } catch {
-        // Tenta próxima instância
-      }
-    }
-
-    // 2. Fallback para YouTube RSS Feed com timeout explícito de 5s
-    const rssUrl = `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(playlistId)}`;
-    const response = await fetch(rssUrl, {
-      signal: AbortSignal.timeout(5000),
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-      }
-    });
-
-    if (response.ok) {
-      const xmlText = await response.text();
-      const playlistTitleMatch = xmlText.match(/<title>([\s\S]*?)<\/title>/);
-      const playlistTitle = playlistTitleMatch ? playlistTitleMatch[1].replace(/<!\[CDATA\[(.*?)\]\]>/g, '$1').trim() : 'Playlist do YouTube';
-
-      const entries = xmlText.split('<entry>');
-      const items: Array<{
-        videoId: string;
-        title: string;
-        artist: string;
-        url: string;
-        thumbnailUrl: string;
-      }> = [];
-
-      for (let i = 1; i < entries.length; i++) {
-        const block = entries[i];
-        const idMatch = block.match(/<yt:videoId>(.*?)<\/yt:videoId>/);
-        const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/);
-        const authorMatch = block.match(/<name>([\s\S]*?)<\/name>/);
-
-        if (idMatch && titleMatch) {
-          const videoId = idMatch[1].trim();
-          const rawTitle = titleMatch[1].replace(/<!\[CDATA\[(.*?)\]\]>/g, '$1').trim();
-          const authorName = authorMatch ? authorMatch[1].replace(/<!\[CDATA\[(.*?)\]\]>/g, '$1').trim() : '';
-
-          const { title, artist } = parseSongTitleAndArtist(rawTitle, authorName);
-
-          items.push({
-            videoId,
-            title,
-            artist,
-            url: `https://www.youtube.com/watch?v=${videoId}`,
-            thumbnailUrl: `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
-          });
-        }
-      }
-
-      if (items.length > 0) {
-        res.status(200).json({
-          playlistId,
-          title: playlistTitle,
-          total: items.length,
-          items
-        });
-        return;
-      }
-    }
-
-    res.status(404).json({
-      error: 'Playlist não encontrada ou privada. Verifique se o link da playlist está como Pública ou Não Listada no YouTube.'
-    });
+    const result = await fetchYouTubePlaylist(rawInput);
+    res.status(200).json(result);
   } catch (error) {
+    const message = error instanceof Error ? error.message : 'Erro interno ao processar a playlist do YouTube.';
+    if (message.includes('inválido') || message.includes('limite') || message.includes('obrigatório')) {
+      res.status(400).json({ error: message });
+      return;
+    }
+    if (message.includes('não encontrada')) {
+      res.status(404).json({ error: message });
+      return;
+    }
     console.error('Erro ao processar playlist do YouTube:', error);
     res.status(500).json({ error: 'Erro interno ao processar a playlist do YouTube.' });
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 4.2 ENDPOINTS DE NOTIFICAÇÕES WEB PUSH (FUNCIONA COM APP FECHADO)
+// -----------------------------------------------------------------------------
+async function verifyFirebaseAuthHeader(req: Request): Promise<boolean> {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) return false;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) return false;
+
+  try {
+    if (getApps().length === 0) {
+      const projectId =
+        process.env.FIREBASE_PROJECT_ID ||
+        process.env.PROJECT_ID ||
+        process.env.VITE_FIREBASE_PROJECT_ID ||
+        'lab-resources';
+      const saJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      if (saJson) {
+        initializeApp({ credential: cert(JSON.parse(saJson)), projectId });
+      } else {
+        initializeApp({ credential: applicationDefault(), projectId });
+      }
+    }
+    await getAuth().verifyIdToken(idToken);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/push/public-key', (_req: Request, res: Response) => {
+  const publicKey = getVapidPublicKey();
+  if (!isWebPushConfigured() || !publicKey) {
+    res.status(503).json({
+      configured: false,
+      error: 'Web Push não configurado no servidor.'
+    });
+    return;
+  }
+  res.status(200).json({
+    configured: true,
+    publicKey
+  });
+});
+
+app.post('/api/push/send', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const isAuthorized = await verifyFirebaseAuthHeader(req);
+    if (!isAuthorized) {
+      res.status(401).json({ error: 'Não autorizado. Envie um Firebase ID Token válido.' });
+      return;
+    }
+
+    if (!isWebPushConfigured()) {
+      res.status(503).json({ error: 'Web Push não configurado no servidor.' });
+      return;
+    }
+
+    const { subscriptions, notification } = req.body as {
+      subscriptions?: PushSubscriptionData[];
+      notification?: PushNotificationPayload;
+    };
+
+    if (!Array.isArray(subscriptions) || subscriptions.length === 0) {
+      res.status(200).json({ sentCount: 0, failedCount: 0, expiredEndpoints: [] });
+      return;
+    }
+
+    if (!notification || !notification.title || !notification.body) {
+      res.status(400).json({ error: 'Título e mensagem da notificação são obrigatórios.' });
+      return;
+    }
+
+    // Deduplica assinaturas pelo endpoint para não enviar duplicado ao mesmo aparelho
+    const uniqueSubs = Array.from(
+      new Map(
+        subscriptions
+          .filter(s => s && typeof s.endpoint === 'string' && s.keys?.p256dh && s.keys?.auth)
+          .map(s => [s.endpoint, s])
+      ).values()
+    ).slice(0, 100);
+
+    const payload: PushNotificationPayload = {
+      title: String(notification.title).slice(0, 120),
+      body: String(notification.body).slice(0, 300),
+      icon: notification.icon || '/pwa-192x192.png',
+      badge: notification.badge || '/badge-96x96.png',
+      tag: notification.tag || `louvor-event-${notification.eventId || Date.now()}`,
+      url: notification.url || '/',
+      eventId: notification.eventId,
+      timestamp: notification.timestamp || Date.now()
+    };
+
+    const results = await Promise.all(
+      uniqueSubs.map(async (sub) => {
+        const result = await sendWebPushNotification(sub, payload);
+        return { endpoint: sub.endpoint, ...result };
+      })
+    );
+
+    const sentCount = results.filter(r => r.ok).length;
+    const failedCount = results.filter(r => !r.ok).length;
+    const expiredEndpoints = results.filter(r => r.expired).map(r => r.endpoint);
+
+    res.status(200).json({
+      sentCount,
+      failedCount,
+      expiredEndpoints
+    });
+  } catch (err) {
+    console.error('[WebPush] Erro ao disparar notificações:', err);
+    res.status(500).json({ error: 'Falha ao enviar notificações push.' });
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 4.3 ENDPOINTS OAUTH 2.1 (DISCOVERY, AUTHORIZE, TOKEN)
+// -----------------------------------------------------------------------------
+app.use(createOAuthRouter());
+
+// -----------------------------------------------------------------------------
+// 4.4 ENDPOINT MCP (STREAMABLE HTTP / SSE)
+// -----------------------------------------------------------------------------
+function isMcpAuthorized(req: Request): boolean {
+  const oauthCfg = getOAuthClientConfig();
+  const expectedKey = process.env.MCP_API_KEY?.trim() || '';
+
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+  if (bearerToken && verifyOAuthAccessToken(bearerToken)) {
+    return true;
+  }
+
+  if (expectedKey) {
+    const apiKeyHeader = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
+    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+    const queryApiKey = typeof req.query.api_key === 'string' ? req.query.api_key.trim() : '';
+    const provided = bearerToken || apiKeyHeader || queryToken || queryApiKey;
+    return Boolean(provided && safeEqual(provided, expectedKey));
+  }
+
+  // Sem MCP_API_KEY nem OAuth configurado -> modo aberto para desenvolvimento local
+  return !oauthCfg.enabled;
+}
+
+app.all('/mcp', mcpLimiter, async (req: Request, res: Response) => {
+  if (!isMcpAuthorized(req)) {
+    const oauthCfg = getOAuthClientConfig();
+    if (oauthCfg.enabled) {
+      const baseUrl = getRequestBaseUrl(req);
+      res.setHeader(
+        'WWW-Authenticate',
+        `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource"`
+      );
+    }
+    res.status(401).json({
+      jsonrpc: '2.0',
+      error: { code: -32001, message: 'Unauthorized: Bearer OAuth token ou chave MCP inválida.' },
+      id: null
+    });
+    return;
+  }
+
+  const mcpServer = createLouvorMcpServer();
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: undefined
+  });
+
+  res.on('close', () => {
+    void transport.close();
+    void mcpServer.close();
+  });
+
+  try {
+    await mcpServer.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (err) {
+    console.error('[LouvorMCP] Erro na requisição HTTP /mcp:', err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        jsonrpc: '2.0',
+        error: { code: -32603, message: 'Internal server error' },
+        id: null
+      });
+    }
   }
 });
 
@@ -290,9 +384,14 @@ if (fs.existsSync(publicPath)) {
   console.log(`📁 Servindo frontend estático a partir de: ${publicPath}`);
   app.use(express.static(publicPath));
 
-  // Roteamento SPA: Qualquer rota não reconhecida pela API entrega index.html
+  // Roteamento SPA: Qualquer rota não reconhecida pela API/MCP/OAuth entrega index.html
   app.get('*', (req: Request, res: Response, next) => {
-    if (req.path.startsWith('/api')) {
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/mcp') ||
+      req.path.startsWith('/oauth') ||
+      req.path.startsWith('/.well-known')
+    ) {
       return next();
     }
     const indexPath = path.join(publicPath, 'index.html');

@@ -7,15 +7,22 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "mcp:stdio": "tsx src/mcp/stdio.ts",
+    "mcp:start": "node dist/mcp/stdio.js",
+    "test": "node --test dist/mcp/__tests__/mcp.test.js dist/oauth/__tests__/oauth.test.js"
   },
   "dependencies": {
+    "@louvor/shared": "file:../shared",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-rate-limit": "^8.7.0",
+    "firebase-admin": "^14.5.1",
     "helmet": "^8.3.0",
-    "morgan": "^1.10.0"
+    "morgan": "^1.10.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
@@ -24,5 +31,8 @@
     "@types/node": "^22.13.4",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3"
+  },
+  "overrides": {
+    "qs": "^6.17.1"
   }
 }

@@ -92,3 +92,7 @@ coverage/
 tmp/
 temp/
 *.tmp
+
+# Dados locais do fallback MCP
+.louvor-mcp-data.json
+backend/.louvor-mcp-data.json

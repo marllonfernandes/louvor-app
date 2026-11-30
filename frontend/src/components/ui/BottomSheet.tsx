@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface BottomSheetProps {
@@ -7,6 +8,7 @@ interface BottomSheetProps {
   title?: string;
   subtitle?: string;
   children: React.ReactNode;
+  footer?: React.ReactNode;
   maxHeight?: string;
 }
 
@@ -16,6 +18,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   title,
   subtitle,
   children,
+  footer,
   maxHeight = 'max-h-[90vh]'
 }) => {
   useEffect(() => {
@@ -31,48 +34,61 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-4 animate-fade-in">
+  const content = (
+    <div className="fixed inset-0 z-[60] flex items-stretch sm:items-center justify-center p-0 sm:p-4 animate-fade-in">
       {/* Backdrop com blur nativo */}
       <div 
         className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm transition-opacity"
         onClick={onClose}
       />
 
-      {/* Conteúdo da Gaveta Deslizante */}
+      {/* Conteúdo da Gaveta / Modal: Tela cheia no Mobile (com Safe Area do iPhone e Android) e Cartão Centralizado no Desktop */}
       <div 
-        className={`relative w-full max-w-lg bg-slate-900 border-t sm:border border-slate-800 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col z-10 animate-slide-up ${maxHeight}`}
+        className={`relative w-full sm:max-w-lg bg-slate-900 border-none sm:border border-slate-800 rounded-none sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col z-10 animate-slide-up h-[100dvh] sm:h-auto ${maxHeight ? `sm:${maxHeight}` : 'sm:max-h-[90vh]'}`}
         style={{
-          paddingBottom: 'env(safe-area-inset-bottom, 16px)'
+          paddingTop: 'env(safe-area-inset-top, 0px)'
         }}
       >
-        {/* Puxador Tátil Superior (Handle) */}
-        <div className="w-full flex justify-center pt-3 pb-1 sm:hidden cursor-grab">
-          <div className="w-12 h-1.5 bg-slate-700/80 rounded-full" />
-        </div>
-
-        {/* Cabeçalho do BottomSheet */}
-        {(title || subtitle) && (
-          <div className="px-5 py-3 border-b border-slate-800/80 flex items-center justify-between">
-            <div>
-              {title && <h3 className="text-base font-bold text-slate-100">{title}</h3>}
-              {subtitle && <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>}
-            </div>
-            <button
-              onClick={onClose}
-              className="p-2 -mr-1 rounded-full text-slate-400 hover:text-slate-200 hover:bg-slate-800 active:scale-95 transition-all"
-              aria-label="Fechar"
-            >
-              <X size={18} />
-            </button>
+        {/* Cabeçalho Fixo do BottomSheet com botão Fechar sempre visível e touch target acessível no iOS */}
+        <div className="px-4 sm:px-5 py-3 sm:py-3.5 border-b border-slate-800/80 flex items-center justify-between shrink-0 bg-slate-900/95 backdrop-blur z-20">
+          <div className="min-w-0 flex-1 mr-2">
+            {title && <h3 className="text-base sm:text-lg font-bold text-slate-100 truncate">{title}</h3>}
+            {subtitle && <p className="text-xs text-slate-400 mt-0.5 truncate">{subtitle}</p>}
           </div>
-        )}
+          <button
+            onClick={onClose}
+            className="w-10 h-10 rounded-full flex items-center justify-center text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-200/80 dark:bg-slate-800/80 hover:bg-slate-300 dark:hover:bg-slate-700 border border-slate-300 dark:border-transparent active:scale-95 transition-all shrink-0 cursor-pointer"
+            aria-label="Fechar janela"
+            title="Fechar"
+          >
+            <X size={20} />
+          </button>
+        </div>
 
         {/* Corpo do conteúdo com scroll fluido */}
-        <div className="p-5 overflow-y-auto overscroll-contain flex-1">
+        <div 
+          className="p-4 sm:p-5 overflow-y-auto overscroll-contain flex-1 min-h-0"
+          style={{
+            paddingBottom: footer ? undefined : 'max(1.75rem, calc(env(safe-area-inset-bottom, 0px) + 1rem))'
+          }}
+        >
           {children}
         </div>
+
+        {/* Rodapé Fixo quando fornecido com safe area e espaçamento inferior reforçado para Android/iOS */}
+        {footer && (
+          <div 
+            className="px-4 sm:px-5 pt-3.5 border-t border-slate-800/80 bg-slate-900/98 backdrop-blur shrink-0 z-20"
+            style={{
+              paddingBottom: 'max(1.75rem, calc(env(safe-area-inset-bottom, 0px) + 0.875rem))'
+            }}
+          >
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );
+
+  return createPortal(content, document.body);
 };

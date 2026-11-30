@@ -5,7 +5,6 @@ FROM node:22-alpine AS frontend-builder
 WORKDIR /app/frontend
 
 # Argumentos opcionais para variáveis injetadas via --build-arg no Cloud Build / CI/CD
-# Argumentos opcionais para variáveis injetadas via --build-arg no Cloud Build / CI/CD
 # IMPORTANTE: NÃO defina valores padrão vazios (="") aqui! 
 # Se você usar ="", o Docker vai injetar strings vazias no ambiente (process.env),
 # e o Vite (dotenv) não vai ler os valores do arquivo .env.production!
@@ -13,12 +12,13 @@ ARG VITE_FIREBASE_API_KEY
 ARG VITE_FIREBASE_PROJECT_ID
 ARG VITE_FIREBASE_DATABASE_ID
 
+COPY shared/ /app/shared/
 COPY frontend/package*.json ./
 RUN npm ci
 
 COPY frontend/ ./
 
-RUN npm run build
+RUN ./node_modules/.bin/tsc -p /app/shared/tsconfig.json && npm run build
 
 # ==========================================
 # Etapa 2: Build do Backend (TypeScript)
@@ -26,22 +26,24 @@ RUN npm run build
 FROM node:22-alpine AS backend-builder
 WORKDIR /app/backend
 
+COPY shared/ /app/shared/
 COPY backend/package*.json ./
 RUN npm ci
 
 COPY backend/ ./
-RUN npm run build
+RUN npx tsc -p /app/shared/tsconfig.json && npm run build
 
 # ==========================================
 # Etapa 3: Imagem Final de Produção (Hardened Cloud Run)
 # ==========================================
 FROM node:22-alpine AS runner
-WORKDIR /app
+WORKDIR /app/backend
 
 ENV NODE_ENV=production
 ENV PORT=8080
 
-# Instala apenas dependências de produção do backend
+# Copia pacote compartilhado compilado e instala apenas dependências de produção
+COPY --from=backend-builder --chown=node:node /app/shared /app/shared
 COPY backend/package*.json ./
 RUN npm ci --only=production && npm cache clean --force
 

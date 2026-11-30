@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@louvor/shared": "file:../shared",
     "clsx": "^2.1.1",
     "firebase": "^11.10.0",
     "lucide-react": "^1.16.0",
