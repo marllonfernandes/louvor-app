@@ -102,3 +102,38 @@ test('MCP server com InMemoryRepository: fluxo completo de escalas, músicas e a
   await client.close();
   await server.close();
 });
+
+test('MCP server RBAC: bloqueia Viewer de ações Admin/Editor e respeita escopo', async () => {
+  const repo = new InMemoryRepository();
+  const store = new LouvorStore(repo);
+  const server = createLouvorMcpServer(store, {
+    systemRole: 'Viewer',
+    scope: 'louvor:read',
+    sub: 'viewer_1',
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
+  await server.connect(serverTransport);
+  const client = new Client({ name: 'rbac-test', version: '1.0.0' });
+  await client.connect(clientTransport);
+
+  // Leitura permitida para Viewer com louvor:read
+  const listRes = await client.callTool({ name: 'list_songs', arguments: {} });
+  assert.equal(Boolean(listRes.isError), false);
+
+  // Escrita bloqueada sem louvor:write e sem role Admin/Editor
+  const createMemberRes = await client.callTool({
+    name: 'create_member',
+    arguments: { name: 'Hacker', roles: ['Vocal'], systemRole: 'Admin' },
+  });
+  assert.equal(createMemberRes.isError, true);
+
+  const suggestRes = await client.callTool({
+    name: 'suggest_adoption_song',
+    arguments: { title: 'Teste', artist: 'Artista' },
+  });
+  assert.equal(suggestRes.isError, true);
+
+  await client.close();
+  await server.close();
+});

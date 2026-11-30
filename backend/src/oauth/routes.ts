@@ -119,8 +119,8 @@ export function createOAuthRouter(): Router {
       res.status(400).send('redirect_uri inválido ou não autorizado.');
       return;
     }
-    if (codeChallenge && codeChallengeMethod !== 'S256') {
-      res.status(400).send('code_challenge_method deve ser S256.');
+    if (!codeChallenge || codeChallengeMethod !== 'S256') {
+      res.status(400).send('PKCE obrigatório: code_challenge e code_challenge_method=S256 são exigidos.');
       return;
     }
 
@@ -172,8 +172,8 @@ export function createOAuthRouter(): Router {
         scope,
       } = (req.body || {}) as Record<string, string>;
 
-      if (!idToken || !clientId || !redirectUri) {
-        res.status(400).json({ error: 'Parâmetros obrigatórios ausentes.' });
+      if (!idToken || !clientId || !redirectUri || !codeChallenge) {
+        res.status(400).json({ error: 'Parâmetros obrigatórios ausentes (idToken, client_id, redirect_uri, code_challenge).' });
         return;
       }
       if (!safeEqual(clientId, cfg.clientId)) {
@@ -257,7 +257,7 @@ export function createOAuthRouter(): Router {
         res.status(400).json({ error: 'invalid_grant', error_description: 'client_id ou redirect_uri não corresponde.' });
         return;
       }
-      if (authPayload.codeChallenge && !verifyPkceS256(codeVerifier, authPayload.codeChallenge)) {
+      if (!authPayload.codeChallenge || !verifyPkceS256(codeVerifier, authPayload.codeChallenge)) {
         res.status(400).json({ error: 'invalid_grant', error_description: 'Validação PKCE S256 falhou.' });
         return;
       }

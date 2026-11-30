@@ -17,7 +17,8 @@ import {
   PushSubscriptionData,
   PushNotificationPayload
 } from './webPush.js';
-import { createLouvorMcpServer } from './mcp/createServer.js';
+import { createLouvorMcpServer, McpAuthContext } from './mcp/createServer.js';
+import { louvorStore } from './mcp/store.js';
 import { fetchYouTubePlaylist } from './mcp/domainUtils.js';
 import { createOAuthRouter, getRequestBaseUrl } from './oauth/routes.js';
 import { getOAuthClientConfig, safeEqual, verifyOAuthAccessToken } from './oauth/tokens.js';
@@ -77,14 +78,10 @@ app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
     const lowerOrigin = origin.toLowerCase();
-    if (
-      process.env.NODE_ENV !== 'production' ||
-      allowedOrigins.length === 0 ||
-      allowedOrigins.includes(lowerOrigin) ||
-      lowerOrigin.endsWith('.run.app') ||
-      lowerOrigin.includes('localhost') ||
-      lowerOrigin.includes('127.0.0.1')
-    ) {
+    if (process.env.NODE_ENV !== 'production') {
+      return callback(null, true);
+    }
+    if (allowedOrigins.includes(lowerOrigin)) {
       return callback(null, true);
     }
     return callback(new Error('Bloqueado pela política de CORS da Louvor App API.'));
@@ -303,39 +300,71 @@ app.post('/api/push/send', async (req: Request, res: Response): Promise<void> =>
   }
 });
 
+// Rate Limiter para rotas OAuth 2.1 (40 requisições / 15 min por IP)
+const oauthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Muitas tentativas de autenticação OAuth. Tente novamente mais tarde.' }
+});
+
 // -----------------------------------------------------------------------------
 // 4.3 ENDPOINTS OAUTH 2.1 (DISCOVERY, AUTHORIZE, TOKEN)
 // -----------------------------------------------------------------------------
+app.use('/oauth', oauthLimiter);
 app.use(createOAuthRouter());
 
 // -----------------------------------------------------------------------------
 // 4.4 ENDPOINT MCP (STREAMABLE HTTP / SSE)
 // -----------------------------------------------------------------------------
-function isMcpAuthorized(req: Request): boolean {
+function authorizeMcpRequest(req: Request): McpAuthContext | null {
   const oauthCfg = getOAuthClientConfig();
   const expectedKey = process.env.MCP_API_KEY?.trim() || '';
 
   const authHeader = req.headers.authorization || '';
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
-  if (bearerToken && verifyOAuthAccessToken(bearerToken)) {
-    return true;
+  if (bearerToken) {
+    const claims = verifyOAuthAccessToken(bearerToken);
+    if (claims) {
+      return {
+        systemRole: claims.systemRole,
+        scope: claims.scope,
+        sub: claims.sub,
+        email: claims.email,
+      };
+    }
   }
 
   if (expectedKey) {
     const apiKeyHeader = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
-    const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
-    const queryApiKey = typeof req.query.api_key === 'string' ? req.query.api_key.trim() : '';
-    const provided = bearerToken || apiKeyHeader || queryToken || queryApiKey;
-    return Boolean(provided && safeEqual(provided, expectedKey));
+    const provided = bearerToken || apiKeyHeader;
+    if (provided && safeEqual(provided, expectedKey)) {
+      return {
+        systemRole: 'Admin',
+        scope: 'louvor:read louvor:write',
+        sub: 'mcp-api-key',
+      };
+    }
+    return null;
   }
 
-  // Sem MCP_API_KEY nem OAuth configurado -> modo aberto para desenvolvimento local
-  return !oauthCfg.enabled;
+  // Sem MCP_API_KEY nem OAuth configurado: Fail-Closed em produção; aberto apenas em dev local
+  if (!oauthCfg.enabled && process.env.NODE_ENV !== 'production') {
+    return {
+      systemRole: 'Admin',
+      scope: 'louvor:read louvor:write',
+      sub: 'local-dev',
+    };
+  }
+
+  return null;
 }
 
 app.all('/mcp', mcpLimiter, async (req: Request, res: Response) => {
-  if (!isMcpAuthorized(req)) {
+  const authContext = authorizeMcpRequest(req);
+  if (!authContext) {
     const oauthCfg = getOAuthClientConfig();
     if (oauthCfg.enabled) {
       const baseUrl = getRequestBaseUrl(req);
@@ -352,7 +381,7 @@ app.all('/mcp', mcpLimiter, async (req: Request, res: Response) => {
     return;
   }
 
-  const mcpServer = createLouvorMcpServer();
+  const mcpServer = createLouvorMcpServer(louvorStore, authContext);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined
   });
