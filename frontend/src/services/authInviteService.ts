@@ -21,11 +21,10 @@ export function getPendingInviteToken(): string | null {
     const urlParams = new URLSearchParams(window.location.search);
     const fromUrl = urlParams.get('inviteToken');
     if (fromUrl) {
-      localStorage.setItem(INVITE_STORAGE_KEY, fromUrl);
       sessionStorage.setItem(INVITE_STORAGE_KEY, fromUrl);
       return fromUrl;
     }
-    return localStorage.getItem(INVITE_STORAGE_KEY) || sessionStorage.getItem(INVITE_STORAGE_KEY);
+    return sessionStorage.getItem(INVITE_STORAGE_KEY);
   } catch {
     return null;
   }
@@ -33,7 +32,6 @@ export function getPendingInviteToken(): string | null {
 
 export function setPendingInviteToken(token: string): void {
   try {
-    localStorage.setItem(INVITE_STORAGE_KEY, token);
     sessionStorage.setItem(INVITE_STORAGE_KEY, token);
   } catch {
     // Ignora falha de storage em modo privado
@@ -42,10 +40,35 @@ export function setPendingInviteToken(token: string): void {
 
 export function clearPendingInviteToken(): void {
   try {
-    localStorage.removeItem(INVITE_STORAGE_KEY);
     sessionStorage.removeItem(INVITE_STORAGE_KEY);
+    localStorage.removeItem(INVITE_STORAGE_KEY);
   } catch {
     // Ignora falha de storage
+  }
+}
+
+export async function linkMemberViaBackend(
+  user: FirebaseUser,
+  params: { inviteToken?: string | null; phoneOrCode?: string }
+): Promise<User | null> {
+  try {
+    const idToken = await user.getIdToken();
+    const res = await fetch('/api/auth/link-member', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        inviteToken: params.inviteToken || undefined,
+        phoneOrCode: params.phoneOrCode || undefined,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { linked?: boolean; profile?: User };
+    return data.linked && data.profile ? data.profile : null;
+  } catch {
+    return null;
   }
 }
 
@@ -65,49 +88,16 @@ export async function resolvePendingInviteForUser(
   if (!pendingToken) return;
 
   let matchedInviteData: any = null;
-  let matchedDocRef: DocumentReference<DocumentData> | null = null;
 
-  // 1. Tenta query direta no Firestore por inviteToken
-  try {
-    const tokenQuery = query(usersRef, where('inviteToken', '==', pendingToken));
-    const tokenSnap = await getDocs(tokenQuery);
-    if (!tokenSnap.empty) {
-      matchedDocRef = tokenSnap.docs[0].ref;
-      matchedInviteData = tokenSnap.docs[0].data();
-      appLogger.info('AUTH', 'Convite localizado por query direta no Firestore', {
-        name: matchedInviteData.name,
-      });
-    }
-  } catch (queryErr) {
-    appLogger.warn(
-      'AUTH',
-      'Query direta por inviteToken falhou no Firestore, tentando busca ampla...',
-      queryErr
-    );
+  // 1. Tenta vincular com segurança via Backend (/api/auth/link-member)
+  const linkedProfile = await linkMemberViaBackend(user, { inviteToken: pendingToken });
+  if (linkedProfile) {
+    clearPendingInviteToken();
+    window.history.replaceState({}, document.title, window.location.pathname);
+    return;
   }
 
-  // 2. Busca ampla caso a query com where seja afetada por índices ou sensibilidade de caixa
-  if (!matchedInviteData) {
-    try {
-      const allUsersSnap = await getDocs(usersRef);
-      const foundDoc = allUsersSnap.docs.find((d) => {
-        const data = d.data();
-        const t = (data.inviteToken || '').toString().trim().toLowerCase();
-        return t === pendingToken.toLowerCase();
-      });
-      if (foundDoc) {
-        matchedDocRef = foundDoc.ref;
-        matchedInviteData = foundDoc.data();
-        appLogger.info('AUTH', 'Convite localizado por busca ampla no Firestore', {
-          name: matchedInviteData.name,
-        });
-      }
-    } catch (broadErr) {
-      appLogger.warn('AUTH', 'Busca ampla de convites no Firestore falhou', broadErr);
-    }
-  }
-
-  // 3. Fallback: verifica se o convite foi gerado em modo LocalStorage
+  // 2. Fallback: verifica se o convite foi gerado em modo LocalStorage (sem backend)
   if (!matchedInviteData) {
     try {
       const localMembers = JSON.parse(localStorage.getItem('louvor_app_members') || '[]');
@@ -161,14 +151,6 @@ export async function resolvePendingInviteForUser(
   } catch (setDocErr) {
     appLogger.error('AUTH', 'Falha ao gravar perfil do membro convidado no Firestore', setDocErr);
     throw setDocErr;
-  }
-
-  if (matchedDocRef && matchedDocRef.id !== user.uid) {
-    try {
-      await deleteDoc(matchedDocRef);
-    } catch {
-      // Ignora se não puder deletar
-    }
   }
 
   clearPendingInviteToken();

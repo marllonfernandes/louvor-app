@@ -4,7 +4,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { louvorStore } from '../mcp/store.js';
 import { renderAuthorizePage } from './authorizePage.js';
 import {
-  consumeAuthorizationCode,
+  consumeAuthorizationCodePersistent,
   createAuthorizationCode,
   getOAuthClientConfig,
   issueOAuthTokens,
@@ -150,6 +150,7 @@ export function createOAuthRouter(): Router {
           codeChallenge,
           codeChallengeMethod: 'S256',
           scope,
+          cspNonce: typeof res.locals.cspNonce === 'string' ? res.locals.cspNonce : undefined,
         })
       );
   });
@@ -227,7 +228,7 @@ export function createOAuthRouter(): Router {
   });
 
   // Troca code/refresh_token por access_token JWT
-  router.post('/oauth/token', (req: Request, res: Response) => {
+  router.post('/oauth/token', async (req: Request, res: Response) => {
     const cfg = getOAuthClientConfig();
     if (!cfg.enabled) {
       res.status(503).json({ error: 'server_error', error_description: 'OAuth 2.1 não configurado.' });
@@ -248,7 +249,7 @@ export function createOAuthRouter(): Router {
       const redirectUri = String(body.redirect_uri || '');
       const codeVerifier = String(body.code_verifier || '');
 
-      const authPayload = consumeAuthorizationCode(code);
+      const authPayload = await consumeAuthorizationCodePersistent(code);
       if (!authPayload) {
         res.status(400).json({ error: 'invalid_grant', error_description: 'Código inválido, expirado ou já utilizado.' });
         return;

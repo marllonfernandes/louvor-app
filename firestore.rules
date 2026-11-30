@@ -42,8 +42,8 @@ service cloud.firestore {
     // COLEÇÃO: USERS (Integrantes / Membros do Ministério)
     // =========================================================================
     match /users/{userId} {
-      // Leitura permitida para integrantes ativos ou durante o fluxo de vinculação de conta
-      allow read: if isAuthenticated();
+      // Leitura permitida apenas para integrantes ativos ou do próprio documento do usuário autenticado
+      allow read: if isActiveMember() || (isAuthenticated() && request.auth.uid == userId);
       
       // Permitir criação:
       // 1. Administrador (pode criar qualquer perfil com qualquer systemRole)
@@ -63,26 +63,16 @@ service cloud.firestore {
       // 1. Administrador (pode alterar dados e promover/rebaixar papéis)
       // 2. Líder/Editor (pode atualizar dados cadastrais sem alterar o systemRole)
       // 3. O próprio usuário (pode atualizar seus dados sem alterar systemRole, role, roles, active ou uid)
-      // 4. Atualização de pushSubscriptions em documento de convite ainda não vinculado
       allow update: if isAuthenticated() && (
         isAdmin() ||
         (isEditorOrAdmin() &&
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['systemRole'])) ||
         (request.auth.uid == userId &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['systemRole', 'role', 'roles', 'active', 'uid'])) ||
-        (resource.data.keys().hasAny(['inviteToken']) &&
-          resource.data.inviteToken != null &&
-          !resource.data.keys().hasAny(['uid']) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pushSubscriptions', 'avatar', 'uid']))
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['systemRole', 'role', 'roles', 'active', 'uid']))
       );
 
-      // Exclusão permitida apenas para Administradores ou limpeza de convite pendente sem uid vinculado
-      allow delete: if isAuthenticated() && (
-        isAdmin() ||
-        (resource.data.keys().hasAny(['inviteToken']) &&
-          resource.data.inviteToken != null &&
-          !resource.data.keys().hasAny(['uid']))
-      );
+      // Exclusão permitida apenas para Administradores
+      allow delete: if isAdmin();
     }
 
     // =========================================================================

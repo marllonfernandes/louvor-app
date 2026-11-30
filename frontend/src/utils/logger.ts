@@ -75,6 +75,12 @@ class AppLogger {
   }
 
   private addEntry(level: LogLevel, category: LogCategory, message: string, rawDetail?: unknown) {
+    const redact = (text: string): string =>
+      text
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[EMAIL_REDACTED]')
+        .replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi, '$1[REDACTED]')
+        .replace(/(inviteToken["':=\s]+)[A-Za-z0-9_-]+/gi, '$1[REDACTED]');
+
     let detailStr: string | undefined;
 
     if (rawDetail !== undefined) {
@@ -89,6 +95,7 @@ class AppLogger {
           detailStr = String(rawDetail);
         }
       }
+      detailStr = redact(detailStr);
     }
 
     const entry: LogEntry = {
@@ -96,7 +103,7 @@ class AppLogger {
       timestamp: new Date().toISOString(),
       level,
       category,
-      message,
+      message: redact(message),
       detail: detailStr,
     };
 

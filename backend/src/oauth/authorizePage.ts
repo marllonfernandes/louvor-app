@@ -7,6 +7,7 @@ export interface AuthorizePageParams {
   codeChallenge: string;
   codeChallengeMethod: string;
   scope: string;
+  cspNonce?: string;
 }
 
 function escapeHtml(str: string): string {
@@ -101,7 +102,7 @@ export function renderAuthorizePage(params: AuthorizePageParams): string {
       <button id="emailBtn" class="btn-primary" type="submit">Entrar e Autorizar</button>
     </form>
   </div>
-  <script>
+  <script${params.cspNonce ? ` nonce="${escapeHtml(params.cspNonce)}"` : ''}>
     const firebaseConfig = ${safeConfig};
     const oauthParams = ${safeOAuthParams};
     firebase.initializeApp(firebaseConfig);

@@ -20,6 +20,7 @@ import { cleanForFirestore } from '../services/firestoreService';
 import {
   clearPendingInviteToken,
   getPendingInviteToken,
+  linkMemberViaBackend,
   resolvePendingInviteForUser,
   setPendingInviteToken,
 } from '../services/authInviteService';
@@ -83,114 +84,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           await resolvePendingInviteForUser(db, user, userDocRef, usersRef);
 
-          const [userDocSnap, querySnapshot] = await Promise.all([
-            getDoc(userDocRef),
-            emailQuery ? getDocs(emailQuery) : Promise.resolve({ empty: true, docs: [] })
-          ]);
-          
+          let userDocSnap = await getDoc(userDocRef);
+
           if (!userDocSnap.exists()) {
-            // 1. Se não existir pelo UID, checa o resultado da busca por email (Convite criado pelo Líder)
-            if (user.email && !querySnapshot.empty) {
-              const inviteDoc = (querySnapshot as any).docs[0];
-              const inviteData = inviteDoc.data();
-              
-              const newUserProfile: User = {
-                id: user.uid,
-                uid: user.uid,
-                name: inviteData.name || user.displayName || 'Sem Nome',
-                email: user.email,
-                phone: inviteData.phone || '',
-                role: inviteData.role || 'Membro',
-                roles: inviteData.roles || [],
-                systemRole: inviteData.systemRole === 'Member' ? 'Viewer' : (inviteData.systemRole || 'Viewer'),
-                active: true,
-                avatar: user.photoURL || inviteData.avatar || undefined
-              };
-              
-              await setDoc(userDocRef, cleanForFirestore(newUserProfile));
-              if (inviteDoc.id !== user.uid) {
-                try {
-                  await deleteDoc(inviteDoc.ref);
-                } catch {
-                  // Ignora caso não tenha permissão de deletar documento antigo
-                }
-              }
+            // Tenta vinculação segura via backend (por email, inviteToken ou nome único)
+            const linkedProfile = await linkMemberViaBackend(user, {
+              inviteToken: getPendingInviteToken(),
+            });
+            if (linkedProfile) {
               clearPendingInviteToken();
-            } else {
-              // 2. Tenta vinculação inteligente se o líder cadastrou o membro sem e-mail (apenas nome/celular)
-              let autoLinked = false;
-              if (user.displayName) {
-                try {
-                  const allUsersSnap = await getDocs(usersRef);
-                  const candidateDocs = allUsersSnap.docs.filter(d => {
-                    const dData = d.data();
-                    const isUnlinked = !dData.uid || d.id !== user.uid;
-                    const hasNoEmail = !dData.email || dData.email.trim() === '';
-                    return isUnlinked && hasNoEmail && isSamePersonName(dData.name, user.displayName);
-                  });
-
-                  if (candidateDocs.length === 1) {
-                    const inviteDoc = candidateDocs[0];
-                    const inviteData = inviteDoc.data();
-                    
-                    const newUserProfile: User = {
-                      id: user.uid,
-                      uid: user.uid,
-                      name: inviteData.name || user.displayName,
-                      email: user.email || '',
-                      phone: inviteData.phone || '',
-                      role: inviteData.role || 'Membro',
-                      roles: inviteData.roles || [],
-                      systemRole: inviteData.systemRole === 'Member' ? 'Viewer' : (inviteData.systemRole || 'Viewer'),
-                      active: true,
-                      avatar: user.photoURL || inviteData.avatar || undefined
-                    };
-
-                    await setDoc(userDocRef, cleanForFirestore(newUserProfile));
-                    if (inviteDoc.id !== user.uid) {
-                      try {
-                        await deleteDoc(inviteDoc.ref);
-                      } catch {}
-                    }
-                    autoLinked = true;
-                    clearPendingInviteToken();
-                  }
-                } catch (autoErr) {
-                  appLogger.warn('AUTH', 'Erro ao tentar auto-link por nome', autoErr);
-                }
-              }
-
-              if (!autoLinked) {
-                // Em vez de desconectar bruscamente, mantemos o usuário no estado de vinculação pendente
-                setPendingLinkingUser(user);
-                setError(
-                  user.email
-                    ? `O e-mail "${user.email}" não consta como membro cadastrado. Se seu líder te cadastrou apenas com celular, informe o número abaixo para liberar seu acesso.`
-                    : 'Você não tem permissão para acessar o aplicativo. Solicite ao líder que o convide.'
-                );
-                setLoading(false);
-                return;
-              }
+              userDocSnap = await getDoc(userDocRef);
             }
+          }
+
+          if (!userDocSnap.exists()) {
+            // Em vez de desconectar bruscamente, mantemos o usuário no estado de vinculação pendente
+            setPendingLinkingUser(user);
+            setError(
+              user.email
+                ? `O e-mail "${user.email}" não consta como membro cadastrado. Se seu líder te cadastrou apenas com celular, informe o número abaixo para liberar seu acesso.`
+                : 'Você não tem permissão para acessar o aplicativo. Solicite ao líder que o convide.'
+            );
+            setLoading(false);
+            return;
           } else {
             // Se o usuário já existe e ainda não tem URL de avatar válida salva no banco, aproveita a foto do Google
             const existingData = userDocSnap.data();
             if (!isValidAvatarUrl(existingData?.avatar) && user.photoURL) {
               await setDoc(userDocRef, { avatar: user.photoURL }, { merge: true });
-            }
-
-            // Também sincroniza a foto do Google com qualquer outro registro do mesmo e-mail na coleção users
-            if (user.photoURL && !(querySnapshot as any).empty) {
-              for (const docSnap of (querySnapshot as any).docs) {
-                const docData = docSnap.data();
-                if (!isValidAvatarUrl(docData?.avatar)) {
-                  try {
-                    await setDoc(docSnap.ref, { avatar: user.photoURL, uid: user.uid }, { merge: true });
-                  } catch {
-                    // Ignora se regras de segurança restringirem escrita em outro doc
-                  }
-                }
-              }
             }
           }
 
@@ -330,77 +251,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     appLogger.info('AUTH', `Tentando vincular conta ${pendingLinkingUser.email} com celular/código: "${clean}"`);
 
     try {
-      const usersRef = collection(db, 'users');
-      const allUsersSnap = await getDocs(usersRef);
-      const cleanDigits = clean.replace(/\D/g, '');
-
-      let matchedInviteData: any = null;
-      let matchedDocRef: any = null;
-
-      // 1. Busca em todos os documentos do Firestore
-      const matchedDoc = allUsersSnap.docs.find(d => {
-        const data = d.data();
-        if (data.uid && data.uid !== pendingLinkingUser.uid) return false;
-
-        // Bate por inviteToken
-        if (data.inviteToken && data.inviteToken.trim().toLowerCase() === clean.toLowerCase()) {
-          return true;
-        }
-
-        // Bate por número de celular (compara os últimos 8 ou 9 dígitos)
-        if (cleanDigits.length >= 8 && data.phone) {
-          const memberDigits = data.phone.replace(/\D/g, '');
-          if (
-            memberDigits &&
-            (memberDigits === cleanDigits ||
-              memberDigits.endsWith(cleanDigits) ||
-              cleanDigits.endsWith(memberDigits))
-          ) {
-            return true;
-          }
-        }
-
-        return false;
+      // 1. Vinculação segura no backend via /api/auth/link-member
+      const linkedProfile = await linkMemberViaBackend(pendingLinkingUser, {
+        phoneOrCode: clean,
       });
 
-      if (matchedDoc) {
-        matchedDocRef = matchedDoc.ref;
-        matchedInviteData = matchedDoc.data();
-        appLogger.info('AUTH', 'Membro localizado no Firestore para vinculação', { name: matchedInviteData.name });
-      } else {
-        // 2. Fallback: busca em membros salvos no LocalStorage (modo local/offline)
-        try {
-          const localMembers = JSON.parse(localStorage.getItem('louvor_app_members') || '[]');
-          const localMatch = localMembers.find((m: any) => {
-            if (m.inviteToken && m.inviteToken.trim().toLowerCase() === clean.toLowerCase()) {
+      if (linkedProfile) {
+        clearPendingInviteToken();
+        setUserProfile(linkedProfile);
+        setCurrentUser(pendingLinkingUser);
+        setPendingLinkingUser(null);
+        setError(null);
+        setLoading(false);
+        return true;
+      }
+
+      // 2. Fallback: busca em membros salvos no LocalStorage (modo local/offline)
+      const cleanDigits = clean.replace(/\D/g, '');
+      let matchedInviteData: any = null;
+      try {
+        const localMembers = JSON.parse(localStorage.getItem('louvor_app_members') || '[]');
+        const localMatch = localMembers.find((m: any) => {
+          if (m.inviteToken && m.inviteToken.trim().toLowerCase() === clean.toLowerCase()) {
+            return true;
+          }
+          if (cleanDigits.length >= 8 && m.phone) {
+            const memberDigits = m.phone.replace(/\D/g, '');
+            if (
+              memberDigits &&
+              (memberDigits === cleanDigits ||
+                memberDigits.endsWith(cleanDigits) ||
+                cleanDigits.endsWith(memberDigits))
+            ) {
               return true;
             }
-            if (cleanDigits.length >= 8 && m.phone) {
-              const memberDigits = m.phone.replace(/\D/g, '');
-              if (
-                memberDigits &&
-                (memberDigits === cleanDigits ||
-                  memberDigits.endsWith(cleanDigits) ||
-                  cleanDigits.endsWith(memberDigits))
-              ) {
-                return true;
-              }
-            }
-            return false;
-          });
-
-          if (localMatch) {
-            matchedInviteData = localMatch;
-            appLogger.info('AUTH', 'Membro localizado no LocalStorage para vinculação', { name: localMatch.name });
           }
-        } catch (localErr) {
-          appLogger.warn('AUTH', 'Falha ao buscar membro no LocalStorage', localErr);
+          return false;
+        });
+
+        if (localMatch) {
+          matchedInviteData = localMatch;
+          appLogger.info('AUTH', 'Membro localizado no LocalStorage para vinculação', { name: localMatch.name });
         }
+      } catch (localErr) {
+        appLogger.warn('AUTH', 'Falha ao buscar membro no LocalStorage', localErr);
       }
 
       if (!matchedInviteData) {
         const errorMsg = 'Nenhum cadastro encontrado com este celular ou código. Verifique com seu líder o número exato cadastrado.';
-        appLogger.warn('AUTH', `Falha na vinculação: nenhum membro compatível com "${clean}"`);
+        appLogger.warn('AUTH', 'Falha na vinculação: nenhum membro compatível encontrado');
         setError(errorMsg);
         setLoading(false);
         return false;
@@ -416,19 +315,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         phone: matchedInviteData.phone || clean,
         role: matchedInviteData.role || 'Membro',
         roles: matchedInviteData.roles || (matchedInviteData.role ? [matchedInviteData.role] : ['Vocal']),
-        systemRole: matchedInviteData.systemRole === 'Member' ? 'Viewer' : (matchedInviteData.systemRole || 'Viewer'),
+        systemRole: 'Viewer',
         active: true,
         avatar: pendingLinkingUser.photoURL || matchedInviteData.avatar || undefined
       };
 
       await setDoc(userDocRef, cleanForFirestore(newUserProfile));
       appLogger.info('AUTH', `Conta vinculada com sucesso! Perfil criado para ${newUserProfile.name}`);
-
-      if (matchedDocRef && matchedDocRef.id !== pendingLinkingUser.uid) {
-        try {
-          await deleteDoc(matchedDocRef);
-        } catch {}
-      }
 
       clearPendingInviteToken();
       setUserProfile(newUserProfile);

@@ -1,4 +1,5 @@
 import express, { Request, Response } from 'express';
+import crypto from 'node:crypto';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -40,13 +41,24 @@ const HOST = '0.0.0.0';
 // -----------------------------------------------------------------------------
 // 2. MIDDLEWARES DE SEGURANÇA & PADRÃO
 // -----------------------------------------------------------------------------
+// Gera nonce CSP exclusivo por requisição para remover 'unsafe-inline' de scriptSrc
+app.use((_req, res, next) => {
+  res.locals.cspNonce = crypto.randomBytes(16).toString('base64');
+  next();
+});
+
 // Headers de segurança HTTP (HSTS, X-Content-Type-Options, etc.)
 // NOTA: crossOriginOpenerPolicy deve ser 'same-origin-allow-popups' para permitir o popup de autenticação do Google/Firebase
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", 'https://apis.google.com', 'https://www.gstatic.com'],
+      scriptSrc: [
+        "'self'",
+        (_req, res) => `'nonce-${(res as Response).locals.cspNonce}'`,
+        'https://apis.google.com',
+        'https://www.gstatic.com'
+      ],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
       imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
@@ -162,6 +174,12 @@ app.get('/api/info', (_req: Request, res: Response) => {
 // -----------------------------------------------------------------------------
 app.get('/api/youtube/playlist', youtubeImportLimiter, async (req: Request, res: Response): Promise<void> => {
   try {
+    const memberAuth = await verifyActiveMemberAuth(req);
+    if (!memberAuth.ok) {
+      res.status(memberAuth.status).json({ error: memberAuth.error });
+      return;
+    }
+
     const rawInput = (req.query.url as string || req.query.id as string || '').trim();
     if (!rawInput) {
       res.status(400).json({ error: 'Parâmetro "url" ou "id" da playlist é obrigatório.' });
@@ -188,11 +206,18 @@ app.get('/api/youtube/playlist', youtubeImportLimiter, async (req: Request, res:
 // -----------------------------------------------------------------------------
 // 4.2 ENDPOINTS DE NOTIFICAÇÕES WEB PUSH (FUNCIONA COM APP FECHADO)
 // -----------------------------------------------------------------------------
-async function verifyFirebaseAuthHeader(req: Request): Promise<boolean> {
+interface VerifiedFirebaseUser {
+  uid: string;
+  email?: string;
+  name?: string;
+  picture?: string;
+}
+
+async function verifyFirebaseAuthHeader(req: Request): Promise<VerifiedFirebaseUser | null> {
   const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) return false;
+  if (!authHeader.startsWith('Bearer ')) return null;
   const idToken = authHeader.slice(7).trim();
-  if (!idToken) return false;
+  if (!idToken) return null;
 
   try {
     if (getApps().length === 0) {
@@ -208,12 +233,153 @@ async function verifyFirebaseAuthHeader(req: Request): Promise<boolean> {
         initializeApp({ credential: applicationDefault(), projectId });
       }
     }
-    await getAuth().verifyIdToken(idToken);
-    return true;
+    const decoded = await getAuth().verifyIdToken(idToken);
+    return {
+      uid: decoded.uid,
+      email: decoded.email,
+      name: decoded.name,
+      picture: decoded.picture,
+    };
   } catch {
-    return false;
+    return null;
   }
 }
+
+async function verifyActiveMemberAuth(
+  req: Request
+): Promise<{ ok: true; user: VerifiedFirebaseUser } | { ok: false; status: number; error: string }> {
+  const user = await verifyFirebaseAuthHeader(req);
+  if (!user) {
+    return { ok: false, status: 401, error: 'Não autorizado. Envie um Firebase ID Token válido.' };
+  }
+
+  const members = await louvorStore.listMembers();
+  const matchedMember = members.find(
+    (m) =>
+      m.id === user.uid ||
+      m.uid === user.uid ||
+      (user.email && m.email?.toLowerCase() === user.email.toLowerCase())
+  );
+
+  if (!matchedMember || matchedMember.active === false) {
+    return { ok: false, status: 403, error: 'Acesso restrito a integrantes ativos do ministério.' };
+  }
+
+  return { ok: true, user };
+}
+
+function normalizeNameForMatch(name: string | undefined | null): string {
+  return (name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Vinculação segura de convite/membro no backend (evita leitura global da coleção users pelo cliente)
+app.post('/api/auth/link-member', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const user = await verifyFirebaseAuthHeader(req);
+    if (!user) {
+      res.status(401).json({ error: 'Não autorizado. Envie um Firebase ID Token válido.' });
+      return;
+    }
+
+    const { inviteToken, phoneOrCode } = (req.body || {}) as {
+      inviteToken?: string;
+      phoneOrCode?: string;
+    };
+
+    const members = await louvorStore.listMembers();
+    const existingByUid = members.find((m) => m.id === user.uid || m.uid === user.uid);
+    if (existingByUid) {
+      res.status(200).json({ linked: true, profile: existingByUid });
+      return;
+    }
+
+    const cleanInvite = (inviteToken || '').trim().toLowerCase();
+    const cleanPhoneOrCode = (phoneOrCode || '').trim();
+    const cleanDigits = cleanPhoneOrCode.replace(/\D/g, '');
+
+    let matched = cleanInvite
+      ? members.find((m) => (m.inviteToken || '').trim().toLowerCase() === cleanInvite)
+      : undefined;
+
+    if (!matched && cleanPhoneOrCode) {
+      matched = members.find((m) => {
+        if (m.uid && m.uid !== user.uid) return false;
+        if (m.inviteToken && m.inviteToken.trim().toLowerCase() === cleanPhoneOrCode.toLowerCase()) {
+          return true;
+        }
+        if (cleanDigits.length >= 8 && m.phone) {
+          const memberDigits = m.phone.replace(/\D/g, '');
+          return Boolean(
+            memberDigits &&
+              (memberDigits === cleanDigits ||
+                memberDigits.endsWith(cleanDigits) ||
+                cleanDigits.endsWith(memberDigits))
+          );
+        }
+        return false;
+      });
+    }
+
+    if (!matched && !cleanPhoneOrCode && user.email) {
+      const targetEmail = user.email.toLowerCase();
+      matched = members.find((m) => (m.email || '').trim().toLowerCase() === targetEmail);
+    }
+
+    if (!matched && !cleanPhoneOrCode && user.name) {
+      const targetName = normalizeNameForMatch(user.name);
+      const candidates = members.filter((m) => {
+        const isUnlinked = !m.uid || m.id !== user.uid;
+        const hasNoEmail = !m.email || m.email.trim() === '';
+        return isUnlinked && hasNoEmail && normalizeNameForMatch(m.name) === targetName;
+      });
+      if (candidates.length === 1) {
+        matched = candidates[0];
+      }
+    }
+
+    if (!matched) {
+      res.status(404).json({
+        linked: false,
+        error: 'Nenhum cadastro pendente encontrado para este usuário.',
+      });
+      return;
+    }
+
+    const rawSystemRole = (matched as { systemRole?: string }).systemRole;
+    const resolvedSystemRole: 'Admin' | 'Editor' | 'Viewer' =
+      rawSystemRole === 'Admin' || rawSystemRole === 'Editor' ? rawSystemRole : 'Viewer';
+
+    const newProfile = {
+      ...matched,
+      id: user.uid,
+      uid: user.uid,
+      name: matched.name || user.name || 'Sem Nome',
+      email: user.email || matched.email || '',
+      phone: matched.phone || cleanPhoneOrCode || '',
+      role: matched.role || 'Membro',
+      roles: matched.roles || (matched.role ? [matched.role] : ['Vocal']),
+      systemRole: resolvedSystemRole,
+      active: matched.active !== false,
+      avatar: user.picture || matched.avatar,
+      inviteToken: undefined,
+    };
+
+    const saved = await louvorStore.saveDoc('users', newProfile);
+    if (matched.id && matched.id !== user.uid) {
+      await louvorStore.deleteDoc('users', matched.id).catch(() => false);
+    }
+
+    res.status(200).json({ linked: true, profile: saved });
+  } catch (err) {
+    console.error('[AuthLink] Erro ao vincular integrante:', err);
+    res.status(500).json({ error: 'Erro interno ao vincular integrante.' });
+  }
+});
 
 app.get('/api/push/public-key', (_req: Request, res: Response) => {
   const publicKey = getVapidPublicKey();
@@ -232,9 +398,9 @@ app.get('/api/push/public-key', (_req: Request, res: Response) => {
 
 app.post('/api/push/send', async (req: Request, res: Response): Promise<void> => {
   try {
-    const isAuthorized = await verifyFirebaseAuthHeader(req);
-    if (!isAuthorized) {
-      res.status(401).json({ error: 'Não autorizado. Envie um Firebase ID Token válido.' });
+    const memberAuth = await verifyActiveMemberAuth(req);
+    if (!memberAuth.ok) {
+      res.status(memberAuth.status).json({ error: memberAuth.error });
       return;
     }
 

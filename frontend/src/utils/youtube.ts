@@ -2,6 +2,7 @@
  * Utilitários para extrair, buscar dados e embutir vídeos e playlists do YouTube
  */
 import { appLogger } from './logger';
+import { auth } from '../config/firebase';
 
 export interface YoutubeDetails {
   videoId: string;
@@ -249,7 +250,14 @@ export async function fetchYoutubePlaylist(urlOrId: string): Promise<YoutubePlay
 
   // 1. Tenta via Backend Endpoint (/api/youtube/playlist)
   try {
-    const backendRes = await fetch(`/api/youtube/playlist?id=${encodeURIComponent(playlistId)}`);
+    const idToken = await auth?.currentUser?.getIdToken().catch(() => null);
+    const headers: Record<string, string> = {};
+    if (idToken) {
+      headers['Authorization'] = `Bearer ${idToken}`;
+    }
+    const backendRes = await fetch(`/api/youtube/playlist?id=${encodeURIComponent(playlistId)}`, {
+      headers
+    });
     if (backendRes.ok) {
       const data = await backendRes.json();
       if (data.items && Array.isArray(data.items) && data.items.length > 0) {

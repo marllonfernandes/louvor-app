@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { getApps } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
 
 export interface OAuthTokenClaims {
   sub: string;
@@ -119,6 +121,37 @@ export function consumeAuthorizationCode(code: string): AuthorizationCodePayload
     const first = usedAuthCodes.values().next().value;
     if (first) usedAuthCodes.delete(first);
   }
+  return payload;
+}
+
+export async function consumeAuthorizationCodePersistent(
+  code: string
+): Promise<AuthorizationCodePayload | null> {
+  const payload = consumeAuthorizationCode(code);
+  if (!payload) return null;
+
+  // Em produção com Firestore inicializado, garante uso único distribuído entre instâncias
+  if (getApps().length > 0 && process.env.LOUVOR_DATA_MODE !== 'local') {
+    try {
+      const databaseId =
+        process.env.FIREBASE_DATABASE_ID ||
+        process.env.VITE_FIREBASE_DATABASE_ID ||
+        'app-unida';
+      const db = getFirestore(getApps()[0], databaseId);
+      await db.collection('oauth_used_codes').doc(payload.jti).create({
+        usedAt: Date.now(),
+        exp: payload.exp,
+      });
+    } catch (err: unknown) {
+      const codeNum = (err as { code?: number | string })?.code;
+      const msg = err instanceof Error ? err.message : '';
+      if (codeNum === 6 || msg.includes('ALREADY_EXISTS')) {
+        return null;
+      }
+      // Se Firestore estiver indisponível, mantém proteção em memória
+    }
+  }
+
   return payload;
 }
 
