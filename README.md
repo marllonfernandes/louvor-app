@@ -1,201 +1,329 @@
-# 🎵 Louvor App - Ministério de Música (Mobile Native & Google Cloud Run)
+<div align="center">
+  <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f172a,50:1e293b,100:4f46e5&height=210&section=header&text=Louvor%20App&fontSize=44&fontColor=f8fafc&animation=fadeIn&fontAlignY=38&desc=Gest%C3%A3o%20de%20Minist%C3%A9rio%20de%20Louvor%20%E2%80%A2%20PWA%20%E2%80%A2%20MCP%20%2B%20OAuth%202.1&descAlignY=58&descSize=16" alt="Louvor App Banner" width="100%" />
 
-Aplicativo moderno e completo para **Gestão do Ministério de Louvor**, com experiência 100% **Mobile Nativa (PWA)**, backend **Node.js** para hospedagem estática com SPA fallback e endpoints de API, persistência integrada ao **Cloud Firestore** e fallback local reativo.
+  <p>
+    <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=500&size=18&duration=3000&pause=1000&color=818CF8&center=true&vCenter=true&width=720&lines=Escalas%2C+Repert%C3%B3rio%2C+Cifras+e+M%C3%A9tricas+em+Tempo+Real;PWA+Mobile+Nativa+com+Web+Push+e+Fallback+Offline;Servidor+MCP+(41+tools)+integrado+ao+Gemini+via+OAuth+2.1;100%25+Serverless+no+Cloud+Run+%2B+Firestore+(Free+Tier+friendly)" alt="Typing SVG" />
+  </p>
 
----
+  <p>
+    <img src="https://img.shields.io/badge/React-18%20%2B%20Vite%20PWA-61DAFB?style=for-the-badge&logo=react&logoColor=0f172a" alt="React 18" />
+    <img src="https://img.shields.io/badge/Node.js-22%20ESM-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js 22" />
+    <img src="https://img.shields.io/badge/Google%20Cloud-Run%20%2B%20Firestore-4285F4?style=for-the-badge&logo=googlecloud&logoColor=white" alt="Google Cloud" />
+    <img src="https://img.shields.io/badge/MCP-OAuth%202.1%20%2B%20PKCE-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white" alt="MCP OAuth 2.1" />
+  </p>
+</div>
 
-## 📱 Funcionalidades e Destaques
+# 🎵 Louvor App — Ministério de Música (PWA + Cloud Run + MCP OAuth 2.1)
 
-### 1. 📅 Gestão de Escalas & Agenda
-- **Edição Completa de Eventos**: Edite títulos, datas, horários, locais, setlist e integrantes de qualquer evento já criado.
-- **Controle Individual de Presença com Cores Padrão**:
-  - `✅ Confirmado / Vou`: Verde Esmeralda (`bg-emerald-600`) com anel de destaque.
-  - `❌ Não vou`: Vermelho Rose (`bg-rose-600`) com anel de destaque.
-  - `⏳ Pendente`: Âmbar / Laranja (`bg-amber-500`) com anel de destaque.
-- **Configuração de Presença na Criação/Edição**: Ajuste o status de cada integrante diretamente na tela de edição com ações rápidas de lote (*Todos Confirmados* / *Todos Pendentes*).
-- **Integração com WhatsApp**:
-  - Envio individual de lembretes e escala no WhatsApp (`wa.me`) em 1 clique.
-  - Compartilhamento formatado da escala completa para o grupo da igreja.
-
-### 2. 🎵 Repertório Oficial & Importação do YouTube
-- **Importação de Playlists do YouTube em Lote**: Cole o link de qualquer playlist pública do YouTube para importar dezenas de músicas automaticamente, com detecção de título, artista e capas.
-- **Configuração em Lote**: Defina tom e estilo padrão para todas as faixas da playlist ou ajuste individualmente.
-- **Cifra & Transposição de Tom**: Ferramenta interativa de **Transposição de Tom (+/- semitons)** para vocalistas e instrumentistas.
-- **Player Embutido**: Vídeos e áudios do YouTube integrados de forma responsiva.
-- **Filtros Inteligentes**: Filtros rápidos por Momento Litúrgico (Adoração, Celebração, Ministração, Abertura, Santa Ceia) e por Tom musical.
-
-### 3. 🗳️ Músicas para Adoção & Aprovação do Líder
-- **Sugestão de Canções**: Integrantes podem sugerir novas músicas com link do YouTube, tom sugerido, categoria e justificativa.
-- **Votação Democrática**: Sistema de votos em tempo real (`❤️ Votar na Música`) com ordenação automática das mais votadas no topo.
-- **Aprovação Exclusiva do Líder**: Canções sugeridas só entram no Repertório Oficial após aprovação de um membro com perfil de **Líder de Louvor**.
-- **Painel do Líder**: Modal de homologação onde o líder define o tom oficial final, momento litúrgico e instruções de arranjo.
-
-### 4. 👥 Gestão de Equipe & Múltiplas Funções
-- **Múltipla Escolha de Funções**: Cada integrante pode desempenhar múltiplos papéis (ex: *Líder de Louvor*, *Violão*, *Vocal*, *Ministro de Louvor*).
-- **Destaque Especial para Líderes**: Badge dourado com coroa 👑 (`Líder de Louvor`), borda destacada e avatar exclusivo.
-- **Times Fixos & Escalas Avulsas**: Crie equipes pré-definidas (ex: *Time Alfa*, *Time Jovens*) para preenchimento rápido de escalas.
-
-### 5. 📊 Métricas & Estatísticas do Ministério
-- **Top Músicas Mais Tocadas**: Gráfico das canções mais executadas nos cultos.
-- **Top Integrantes Escalados**: Ranking de participação dos voluntários e músicos.
-- **Distribuição de Tons**: Visualização da variedade de tonalidades utilizadas nas ministrações.
-
-### 6. ⚡ Arquitetura Resiliente & Modo Offline
-- **Sincronização Cloud Firestore**: Conexão em tempo real com o banco de dados.
-- **Fallback Local Automático**: Funcionamento offline transparente via `localStorage` com reatividade total se o Firestore não estiver acessível.
+Aplicativo completo para **Gestão do Ministério de Louvor**, com experiência **Mobile Nativa (PWA)** em **React 18 + TypeScript**, sincronização em tempo real no **Cloud Firestore** (`app-unida`) com fallback offline, backend **Node.js 22 / Express** no **Google Cloud Run** e servidor **MCP (Model Context Protocol)** protegido por **OAuth 2.1 + PKCE** integrado ao **Gemini**.
 
 ---
 
-## 🚀 Como Executar Localmente
+## Arquitetura (Free Tier friendly)
 
-### Pré-requisitos
-- **Node.js** v18+ e **npm**
+### Arquitetura Cloud (`architecture-beta`)
 
-### 1. Instalação das Dependências
-```bash
-# Na raiz do projeto:
-npm --prefix frontend install && npm --prefix backend install
+```mermaid
+architecture-beta
+    group gcp(cloud)[Google Cloud Platform Serverless]
+    group clients(internet)[Clientes e Integracoes]
+
+    service run(server)[Cloud Run Service] in gcp
+    service firestore(database)[Cloud Firestore] in gcp
+    service auth(server)[Firebase Auth] in gcp
+    service registry(disk)[Artifact Registry] in gcp
+
+    service pwa(internet)[Navegador / PWA] in clients
+    service gemini(cloud)[Gemini / MCP Client] in clients
+    service yt(internet)[YouTube / Invidious] in clients
+    service push(internet)[Web Push Services] in clients
+
+    junction j_clients in clients
+
+    pwa:R --> L:j_clients
+    gemini:R --> L:j_clients
+    j_clients:R --> L:run
+
+    pwa:B --> T:auth
+    pwa:T --> B:firestore
+
+    run:R --> L:firestore
+    run:T --> B:auth
+    registry:B --> T:run
+
+    run:L --> R:yt
+    run:B --> T:push
 ```
 
-### 2. Executar o Frontend (Modo Dev com Hot-Reload)
-```bash
-npm --prefix frontend run dev
-```
-Acesse `http://localhost:5173` no navegador (recomendado inspecionar em modo Mobile no DevTools).
+### C4 Model — Nível 1: Contexto (`C4Context`)
 
-### 3. Executar o Backend
-```bash
-npm --prefix backend run dev
+```mermaid
+%%{init: {'c4': {'diagramMarginX': 50, 'diagramMarginY': 30, 'c4ShapeMargin': 70, 'c4ShapePadding': 25}}}%%
+C4Context
+  title Diagrama de Contexto — Louvor App (PWA + MCP)
+
+  Person(member, "Integrante / Musico", "Confirma escalas, vota em musicas, consulta cifras e recebe push.")
+  Person(leader, "Lider / Admin", "Gerencia escalas, aprova musicas, administra equipes e usa o Gemini via MCP.")
+
+  System(louvorApp, "Louvor App", "PWA React + Backend Express/MCP/OAuth 2.1 + Shared Kernel.")
+
+  System_Ext(firebaseAuth, "Firebase Auth", "Autenticacao Google e E-mail/Senha (ID Tokens).")
+  System_Ext(firestore, "Cloud Firestore", "Banco NoSQL em tempo real (database app-unida) com RBAC.")
+  System_Ext(gemini, "Gemini App / IDE MCP", "Assistente AI conectado via Streamable HTTP (OAuth 2.1) ou stdio.")
+  System_Ext(youtube, "YouTube / Invidious", "Extracao de faixas de playlists publicas.")
+  System_Ext(webpush, "FCM / Mozilla / Apple Push", "Entrega de notificacoes Web Push em segundo plano.")
+
+  Rel(member, louvorApp, "Usa escalas, cifras e avisos", "HTTPS / PWA")
+  Rel(leader, louvorApp, "Administra ministerio", "HTTPS / PWA")
+  Rel(leader, gemini, "Consulta e opera escalas por linguagem natural", "Gemini App")
+  Rel(gemini, louvorApp, "Chama 41 tools e 9 resources", "MCP Streamable HTTP / OAuth 2.1")
+
+  Rel(louvorApp, firebaseAuth, "Autentica usuarios e valida ID Tokens", "HTTPS")
+  Rel(louvorApp, firestore, "Le e grava dados com RBAC", "WebSockets / gRPC")
+  Rel(louvorApp, youtube, "Importa playlists publicas", "HTTPS")
+  Rel(louvorApp, webpush, "Envia notificacoes assinadas com VAPID", "HTTPS / RFC 8291")
+
+  UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")
 ```
-O servidor inicializa em `http://localhost:8080` (API com endpoints `/api/health`, `/api/info` e `/api/youtube/playlist`).
+
+### C4 Model — Nível 2: Containers (`C4Container`)
+
+```mermaid
+%%{init: {'c4': {'diagramMarginX': 50, 'diagramMarginY': 30, 'c4ShapeMargin': 80, 'c4ShapePadding': 25}}}%%
+C4Container
+  title Diagrama de Containers — Louvor App (Free Tier Serverless)
+
+  Person(user, "Integrante / Lider", "Acessa via PWA Mobile ou Gemini App.")
+
+  System_Boundary(app, "Louvor App (Cloud Run Container)") {
+    Container(frontend, "Frontend PWA", "React 18 + Vite + Tailwind + Workbox", "UI mobile, transposicao de cifras, modo palco e sync em tempo real.")
+    Container(backend, "Backend API + MCP + OAuth", "Node.js 22 + Express + TypeScript", "SPA fallback, /api/*, /mcp (41 tools), /oauth/* e /.well-known/*.")
+    Container(shared, "Shared Kernel (@louvor/shared)", "TypeScript ESM", "Tipos, transpositor de tons, gerador de agenda e metricas.")
+  }
+
+  System_Boundary(gcp, "Google Cloud / Firebase") {
+    ContainerDb(firestore, "Cloud Firestore", "Native Mode (app-unida)", "events, songs, adoption_songs, users, teams, notices, settings, notifications.")
+    Container(auth, "Firebase Authentication", "Identity Toolkit", "Google OAuth e E-mail/Senha + emissao de ID Tokens.")
+  }
+
+  System_Ext(gemini, "Gemini App / Cliente MCP", "Streamable HTTP + OAuth 2.1 PKCE")
+  System_Ext(youtube, "YouTube / Invidious", "RSS XML / JSON")
+  System_Ext(pushSvc, "Web Push Endpoints", "FCM / APNs / Mozilla")
+
+  Rel(user, frontend, "Usa o app", "HTTPS / PWA")
+  Rel(frontend, shared, "Importa dominio puro", "ESM")
+  Rel(backend, shared, "Importa dominio puro", "ESM")
+  Rel(frontend, auth, "Login Google / E-mail", "Firebase SDK")
+  Rel(frontend, firestore, "Sync reativo (onSnapshot)", "WebSockets + firestore.rules")
+  Rel(frontend, backend, "Importa playlists e dispara push", "HTTPS + Bearer ID Token")
+
+  Rel(user, gemini, "Comandos no chat", "App")
+  Rel(gemini, backend, "OAuth 2.1 + chamadas /mcp", "HTTPS + Bearer JWT")
+  Rel(backend, auth, "Valida ID Token (OAuth e Push)", "Firebase Admin SDK")
+  Rel(backend, firestore, "Le e grava via FirestoreRepository", "ADC / gRPC")
+  Rel(backend, youtube, "Extrai playlists", "HTTPS")
+  Rel(backend, pushSvc, "Envia Web Push (VAPID)", "HTTPS")
+
+  UpdateLayoutConfig($c4ShapeInRow="3", $c4BoundaryInRow="1")
+```
+
+### Visão Geral de Componentes (Fluxo Detalhado)
+
+```mermaid
+flowchart TB
+  User["👤 Integrante / Líder<br/>(PWA Mobile ou Gemini)"]
+
+  subgraph Frontend["📱 Frontend React 18 PWA (frontend/)"]
+    UI["Views & Modais<br/>(Home, Agenda, Repertório, Equipe, Métricas)"]
+    Hooks["Hooks & Contexts<br/>(useMinistryData, AuthContext, authInviteService)"]
+    Services["Services<br/>(firestoreService, notificationService)"]
+    SW["Workbox Service Worker (sw.js)<br/>navigateFallbackDenylist: /oauth, /api, /.well-known, /mcp"]
+  end
+
+  subgraph Shared["📦 @louvor/shared (shared/)"]
+    Domain["types, chordTransposer,<br/>agendaGenerator, metrics"]
+  end
+
+  subgraph Backend["⚙️ Cloud Run Service — Node.js 22 Express (backend/)"]
+    OAuth["OAuth 2.1 + PKCE<br/>/.well-known/*, /oauth/authorize, /oauth/token"]
+    MCP["MCP Server (41 tools, 9 resources)<br/>/mcp (Streamable HTTP) e stdio"]
+    Store["LouvorStore (Ports & Adapters)<br/>FirestoreRepository | JsonFileRepository (/tmp) | InMemoryRepository"]
+    API["REST APIs<br/>/api/health, /api/youtube/playlist, /api/push/*"]
+  end
+
+  subgraph GCP["☁️ Firebase / GCP (Free Tier)"]
+    Auth["🔐 Firebase Auth"]
+    FS[("🗄️ Cloud Firestore (app-unida)<br/>+ firestore.rules (RBAC)")]
+  end
+
+  User -->|Navega| SW
+  SW -->|App SPA| UI
+  SW -->|Bypass direto| OAuth
+  UI --> Hooks --> Services
+  Hooks --> Domain
+  Services -->|onSnapshot| FS
+  Services -->|Bearer ID Token| API
+
+  User -->|Conecta MCP| OAuth
+  OAuth -->|Login Firebase| Auth
+  OAuth -->|Valida membro| Store
+  User -->|Prompts Gemini| MCP
+  MCP --> Domain
+  MCP --> Store
+  Store -->|Produção ADC| FS
+```
+
+### Sequence Diagram — Fluxo Completo (App PWA + MCP OAuth 2.1 no Gemini)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant U as Líder / Integrante
+  participant Gem as Gemini App (MCP Client)
+  participant BE as Cloud Run (Express + OAuth + MCP)
+  participant FA as Firebase Auth
+  participant FS as Cloud Firestore (app-unida)
+  participant PWA as App PWA (Celular)
+
+  Note over U,PWA: 1. Conexão OAuth 2.1 + PKCE no Gemini
+  Gem->>BE: POST /mcp (sem token)
+  BE-->>Gem: 401 + WWW-Authenticate (resource_metadata)
+  Gem->>BE: GET /.well-known/oauth-protected-resource e oauth-authorization-server
+  Gem->>U: Abre GET /oauth/authorize (client_id, code_challenge S256, redirect_uri)
+  U->>FA: Faz login com Google ou E-mail/Senha
+  FA-->>U: Firebase ID Token
+  U->>BE: POST /oauth/authorize/complete (idToken + parâmetros OAuth)
+  BE->>FA: verifyIdToken(idToken)
+  BE->>FS: Verifica usuário ativo na coleção users
+  BE-->>U: Redirect para callback do Gemini com authorization code (5 min)
+  Gem->>BE: POST /oauth/token (code + code_verifier PKCE + client_secret)
+  BE-->>Gem: access_token (JWT 1h) + refresh_token (30d)
+
+  Note over U,PWA: 2. Operação via Gemini MCP + Sincronização em Tempo Real no App
+  U->>Gem: "Cria a escala de Santa Ceia para domingo às 08:30"
+  Gem->>BE: POST /mcp (Authorization: Bearer access_token)
+  BE->>FS: FirestoreRepository.saveDoc("events", ...)
+  FS-->>Gem: Evento criado com sucesso
+  FS-->>PWA: onSnapshot() atualiza a agenda em tempo real
+
+  Note over U,PWA: 3. Disparo de Web Push Autenticado pelo App
+  U->>PWA: Atualiza escala / presença
+  PWA->>BE: POST /api/push/send (Authorization: Bearer Firebase ID Token)
+  BE->>FA: verifyIdToken(idToken)
+  BE->>BE: Valida allowlist Web Push (anti-SSRF) e assina VAPID
+```
 
 ---
 
-## 🛠️ Build para Produção
+## 🔒 Garantias de Segurança e Boas Práticas
 
-Para gerar o bundle compilado do frontend e backend:
+- **OAuth 2.1 + PKCE (`S256`)**: descoberta automática via RFC 9728 (`/.well-known/oauth-protected-resource`) e RFC 8414 (`/.well-known/oauth-authorization-server`), `code` de uso único com TTL de 5 minutos, validação de `client_secret` em tempo constante (`crypto.timingSafeEqual`) e verificação de usuário ativo na coleção `users` do Firestore.
+- **Proteção contra SSRF e abuso em Web Push**: `POST /api/push/send` exige Firebase ID Token válido (`verifyIdToken`), restringe endpoints a provedores oficiais (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `notify.windows.com`) com `redirect: 'error'`, e exige chaves `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` via variáveis de ambiente.
+- **RBAC no Cloud Firestore** ([firestore.rules](firestore.rules)): `Admin`, `Editor` (`Líder`) e `Viewer` com travas de auto-promoção de `systemRole` (inclusive na vinculação por `inviteToken`), votação isolada em `votes` (`adoption_songs`) e marcação de leitura isolada em `readBy` (`notifications`).
+- **Hardening Express & Docker**: `helmet` com CSP configurada, `ALLOWED_ORIGINS` restritivo em produção, rate limiting separado para `/api/` (`300 req / 15 min`), `/api/youtube/playlist` (`25 req / 5 min`) e `/mcp` (`120 req / 15 min`), mascaramento de `?token=`/`?api_key=` nos logs do `morgan`, e container executando como usuário não-privilegiado (`USER node`).
 
-```bash
-# 1. Compilar Frontend
-npm --prefix frontend run build
+---
 
-# 2. Copiar build do Frontend para a pasta pública do Backend
-rm -rf backend/public && cp -r frontend/dist backend/public
+## 📱 Funcionalidades Principais
 
-# 3. Compilar Backend
-npm --prefix backend run build
-
-# 4. Executar em Produção
-NODE_ENV=production npm --prefix backend start
-```
+1. **Agenda & Escalas**: criação/edição de cultos, geração mensal automática por regras da igreja, presença individual (`accepted` / `declined` / `pending` com justificativa) e compartilhamento formatado no WhatsApp.
+2. **Repertório Oficial & Palco**: importação em lote de playlists públicas do YouTube, transposição de tons/cifras (`+/-` semitons), metrônomo, afinador, Harpa Cristã e filtros por momento litúrgico.
+3. **Adoção de Músicas**: sugestão de canções pela equipe, votação em tempo real e homologação exclusiva pelo líder direto para o repertório oficial.
+4. **Equipe, Times & Mural de Avisos**: múltiplas funções por integrante, convite via link mágico (`inviteToken`), times fixos, mural de avisos fixados e notificações Web Push.
+5. **Métricas do Ministério**: top músicas mais tocadas, ranking de participação e distribuição de tonalidades.
+6. **Servidor MCP (41 tools e 9 resources)**: todas as funcionalidades acima expostas via `stdio` (`.mcp.json`) e Streamable HTTP (`/mcp`) com arquitetura **Ports & Adapters** (`FirestoreRepository`, `JsonFileRepository`, `InMemoryRepository`).
 
 ---
 
 ## 📁 Estrutura do Projeto
 
-```
+```text
 app-louvor/
-├── Dockerfile                    # Container multi-stage pronto para Cloud Run
-├── .dockerignore                 # Ignora node_modules e arquivos temporários no Docker
-├── .gitignore                    # Bloqueia .env, credenciais, builds e Makefile
-├── .env.example                  # Modelo de variáveis de ambiente
-├── README.md                     # Documentação completa do projeto
-├── firestore.rules               # Regras de segurança do Firestore
-├── frontend/                     # Aplicação React 18 + Vite + TypeScript + Tailwind CSS
-│   ├── public/                   # Manifest PWA e ícones
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── agenda/           # Escalas, detalhes, seletores de músicos e músicas
-│   │   │   ├── playlist/         # Repertório, adoção de canções, importador do YouTube
-│   │   │   ├── team/             # Integrantes, múltiplas funções, times
-│   │   │   ├── metrics/          # Dashboard e estatísticas do ministério
-│   │   │   ├── layout/           # BottomNav, Header e container mobile
-│   │   │   └── ui/               # Botões, BottomSheet, Badges, Toasts
-│   │   ├── config/               # Inicialização do Firebase Firestore
-│   │   ├── services/             # Sincronização reativa e mockData
-│   │   ├── types/                # Interfaces TypeScript do sistema
-│   │   └── utils/                # WhatsApp, YouTube e Transpositor de Tom
-│   └── vite.config.ts
-└── backend/                      # Servidor Node.js / Express
-    ├── src/
-    │   └── server.ts             # Servidor SPA Fallback, /api/health e /api/youtube/playlist
-    └── public/                   # Build estático do frontend servido em produção
+├── .mcp.json                        # Configuração MCP local (stdio)
+├── Dockerfile                       # Multi-stage build (@louvor/shared + frontend + backend, USER node)
+├── Makefile                         # Build, testes, deploy-rules e deploy-gcp
+├── firestore.rules                  # Regras de segurança e RBAC do Cloud Firestore
+├── shared/                          # Pacote @louvor/shared (Single Source of Truth)
+│   └── src/
+│       ├── types.ts                 # Interfaces TypeScript compartilhadas
+│       ├── chordTransposer.ts       # Transposição de tons, acordes e cifras
+│       ├── agendaGenerator.ts       # Geração automática de agenda mensal
+│       └── metrics.ts               # Cálculo de métricas do ministério
+├── frontend/                        # React 18 + Vite PWA + Tailwind CSS
+│   ├── vite.config.ts               # Workbox PWA (navigateFallbackDenylist para /oauth, /mcp, /api)
+│   └── src/
+│       ├── hooks/useMinistryData.ts # Assinaturas reativas do Firestore
+│       ├── services/
+│       │   ├── authInviteService.ts # Fluxo de convite por inviteToken
+│       │   ├── firestoreService.ts  # Sync Firestore + fallback localStorage
+│       │   └── notificationService.ts
+│       └── components/              # agenda, playlist, team, metrics, stage, home, ui
+└── backend/                         # Node.js 22 + Express + TypeScript
+    └── src/
+        ├── server.ts                # SPA fallback, /api/*, /mcp, /oauth/*, Helmet CSP, Rate Limit
+        ├── webPush.ts               # Criptografia RFC 8291 + VAPID + allowlist anti-SSRF
+        ├── oauth/                   # OAuth 2.1 + PKCE + JWT + tela Firebase (/oauth/authorize)
+        │   ├── tokens.ts
+        │   ├── authorizePage.ts
+        │   ├── routes.ts
+        │   └── __tests__/oauth.test.ts
+        └── mcp/                     # Servidor MCP (Ports & Adapters)
+            ├── repository.ts        # Port (LouvorRepository)
+            ├── store.ts             # Orquestrador híbrido (Firestore -> /tmp JSON)
+            ├── adapters/            # FirestoreRepository, JsonFileRepository, InMemoryRepository
+            ├── tools/               # events, songs, adoption, team, notices, systemAndMetrics
+            ├── resources.ts         # 9 resources louvor://
+            ├── createServer.ts      # Composição do McpServer
+            ├── stdio.ts             # Transport stdio
+            └── __tests__/mcp.test.ts
 ```
 
 ---
 
-## ☁️ Deploy no Google Cloud Run & Arquitetura Firestore
+## 🚀 Como Executar Localmente e Testar
 
-### 🏗️ Arquitetura de Autenticação e Acesso ao Banco (Opção 1: Conexão Direta)
-
-O Louvor App utiliza uma arquitetura híbrida de alta performance e reatividade em tempo real:
-
-```mermaid
-flowchart TD
-    subgraph Browser [Navegador / App PWA no Celular]
-        Frontend[Frontend React 18 / Vite]
-        SDK[Firebase Web SDK]
-        Frontend --> SDK
-    end
-
-    subgraph GCP [Google Cloud Platform]
-        subgraph CloudRun [Cloud Run Container]
-            Backend[Backend Node.js]
-            SA[Service Account: sa-louvor-app]
-        end
-
-        Firestore[(Cloud Firestore)]
-        Rules[firestore.rules]
-    end
-
-    SDK ==>|1. Conexão Direta em Tempo Real com Web API Key| Firestore
-    Rules -.->|2. Valida Permissões de Leitura e Escrita| Firestore
-    Backend -.->|Identidade do Servidor no GCP| SA
-```
-
-1. **Frontend (Navegador do Usuário / PWA):**
-   - O aplicativo executa o SDK Web do Firebase (`firebase/firestore`) diretamente no navegador do cliente para suportar sincronização reativa em tempo real (`onSnapshot`) e funcionamento offline resiliente via `localStorage`.
-   - **Web API Key (`AIzaSy...`)**: É injetada no bundle JavaScript durante a etapa de build (`VITE_FIREBASE_API_KEY`). Ela serve como identificador de projeto para direcionar o tráfego do navegador aos servidores do Firestore.
-   - **Segurança**: As permissões de acesso e integridade dos documentos são controladas diretamente pelas regras em [firestore.rules](file:///Users/marllonfernandes/Desenvolvimento/pessoal/app-louvor/firestore.rules).
-
-2. **Backend (Google Cloud Run):**
-   - O servidor Node.js/Express roda no Cloud Run sob a Service Account `sa-louvor-app@lab-resources.iam.gserviceaccount.com`.
-   - O backend é responsável por servir a aplicação compilada (SPA Fallback), realizar healthchecks de infraestrutura e processar APIs auxiliares (como extração e importação de playlists do YouTube).
-
----
-
-### 🔒 Restrições da Chave Web de API (Google Cloud Console)
-
-Para manter o Princípio do Menor Privilégio e garantir a segurança da Web API Key pública:
-
-- **Restrições de API (API Restrictions)**:
-  - ✅ **Cloud Firestore API** *(Obrigatória para leitura, gravação e WebSockets)*
-  - ✅ **Firebase Installations API** *(Recomendada para ciclo de vida do SDK)*
-
-> [!NOTE]
-> **Restrições de Aplicativo (Referenciadores HTTP)**:
-> As restrições de referenciador HTTP (como `http://localhost:*` ou `https://*.run.app/*`) **não foram adicionadas**, permitindo que a chave opere de forma flexível em qualquer ambiente de desenvolvimento, preview ou produção.
-
----
-
-### 🚀 Passo a Passo de Deploy e Inicialização
-
-#### 1. Publicar as Regras de Segurança do Firestore
-Publique as regras do arquivo `firestore.rules` no seu banco de dados:
+### 1. Instalação e Build Completo
 ```bash
+npm --prefix frontend install && npm --prefix backend install
+make build
+```
+
+### 2. Executar Testes Unitários (Domínio, MCP e OAuth 2.1)
+```bash
+npm --prefix backend test
+```
+
+### 3. Modo Desenvolvimento
+```bash
+# Terminal 1 — Frontend (http://localhost:5173)
+make dev-front
+
+# Terminal 2 — Backend + MCP HTTP (http://localhost:8080/mcp)
+make dev-back
+
+# Opcional — MCP via stdio local
+npm --prefix backend run mcp:stdio
+```
+
+---
+
+## ☁️ Deploy na GCP (Cloud Run + Firestore)
+
+```bash
+# 1. Publicar regras de segurança do Firestore
 make deploy-rules
+
+# 2. Deploy completo no Cloud Run (injeta variáveis de build, CORS, MCP/OAuth e VAPID)
+make deploy-gcp \
+  MCP_API_KEY="sua_chave_mcp" \
+  VAPID_PUBLIC_KEY="sua_chave_publica_vapid" \
+  VAPID_PRIVATE_KEY="sua_chave_privada_vapid" \
+  OAUTH_CLIENT_ID="louvor-gemini-mcp" \
+  OAUTH_CLIENT_SECRET="seu_client_secret" \
+  OAUTH_JWT_SECRET="seu_jwt_secret"
 ```
-*(Ou copie o conteúdo de `firestore.rules` e cole na aba **Regras** do Cloud Firestore no Firebase/GCP Console).*
 
-#### 2. Executar o Deploy no Cloud Run
-Submeta o build e deploy para o Google Cloud Run injetando a sua Web API Key:
-```bash
-make deploy-gcp VITE_FIREBASE_API_KEY=AIzaSySuaChaveWebAqui
-```
+> [!TIP]
+> Para conectar no **Gemini App** via OAuth 2.1, informe a URL `https://<seu-servico>.run.app/mcp` e preencha **ID do cliente** e **Chave secreta do cliente** em *Configurações avançadas*.
 
-#### 3. Gravar os Dados Iniciais no Cloud Firestore (Seed)
-1. Abra a URL gerada pelo Cloud Run no navegador.
-2. Clique no ícone de **Configurações** (sliders/engrenagem no cabeçalho superior).
-3. Clique em **"Gravar Dados Iniciais no Firestore"**.
-4. O app criará automaticamente os registros iniciais de músicas, escalas, equipes e membros no Firestore, passando a sincronizar instantaneamente entre todos os integrantes!
-
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:4f46e5,50:1e293b,100:0f172a&height=110&section=footer" alt="Footer wave" width="100%" />
