@@ -1,16 +1,45 @@
 import crypto from 'crypto';
 
-// Chaves VAPID padrão do projeto (podem ser sobrescritas por variáveis de ambiente VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY)
-export const DEFAULT_VAPID_PUBLIC_KEY =
-  process.env.VAPID_PUBLIC_KEY ||
-  'BCNy8yL_dyk1D-lCduCPAv5pm70BM_XDjjEQx8clv8RfZrVedAmvXNOnqbvAhmhb6qWN_j2wBNRWNWX5Bmtf9PA';
+// Chaves VAPID devem ser fornecidas por variáveis de ambiente (nunca hardcoded no código)
+export function getVapidPublicKey(): string {
+  return (process.env.VAPID_PUBLIC_KEY || '').trim();
+}
 
-export const DEFAULT_VAPID_PRIVATE_KEY =
-  process.env.VAPID_PRIVATE_KEY ||
-  'wnplZzXfwltiuKRDMo8mhQCc6QD0lSRXHtOq9DT4NKA';
+export function getVapidPrivateKey(): string {
+  return (process.env.VAPID_PRIVATE_KEY || '').trim();
+}
+
+export function isWebPushConfigured(): boolean {
+  return Boolean(getVapidPublicKey() && getVapidPrivateKey());
+}
 
 export const DEFAULT_VAPID_SUBJECT =
   process.env.VAPID_SUBJECT || 'mailto:contato@louvorapp.com';
+
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+  'web.push.apple.com',
+  'push.apple.com',
+  'notify.windows.com'
+];
+
+export function isAllowedPushEndpoint(endpoint: string): boolean {
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== 'https:' || url.username || url.password) {
+      return false;
+    }
+    const host = url.hostname.toLowerCase();
+    return ALLOWED_PUSH_HOST_SUFFIXES.some(
+      (suffix) => host === suffix || host.endsWith(`.${suffix}`)
+    );
+  } catch {
+    return false;
+  }
+}
 
 export interface PushSubscriptionData {
   endpoint: string;
@@ -69,8 +98,8 @@ function createVapidPrivateKeyObject(publicKeyB64: string, privateKeyB64: string
 export function createVapidAuthorizationHeader(
   endpoint: string,
   subject: string = DEFAULT_VAPID_SUBJECT,
-  publicKey: string = DEFAULT_VAPID_PUBLIC_KEY,
-  privateKey: string = DEFAULT_VAPID_PRIVATE_KEY
+  publicKey: string = getVapidPublicKey(),
+  privateKey: string = getVapidPrivateKey()
 ): string {
   const parsedUrl = new URL(endpoint);
   const audience = `${parsedUrl.protocol}//${parsedUrl.host}`;
@@ -157,8 +186,16 @@ export async function sendWebPushNotification(
   payload: PushNotificationPayload
 ): Promise<{ ok: boolean; status: number; expired?: boolean; error?: string }> {
   try {
+    if (!isWebPushConfigured()) {
+      return { ok: false, status: 503, error: 'Web Push não configurado no servidor (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY).' };
+    }
+
     if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
       return { ok: false, status: 400, error: 'Assinatura Push incompleta.' };
+    }
+
+    if (!isAllowedPushEndpoint(subscription.endpoint)) {
+      return { ok: false, status: 400, error: 'Endpoint Web Push não permitido.' };
     }
 
     const bodyBuffer = encryptWebPushPayload(
@@ -171,6 +208,7 @@ export async function sendWebPushNotification(
 
     const response = await fetch(subscription.endpoint, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         'Authorization': authHeader,
         'Content-Encoding': 'aes128gcm',

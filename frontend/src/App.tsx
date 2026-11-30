@@ -16,59 +16,53 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginView } from './components/auth/LoginView';
 import { ReloadPrompt } from './components/pwa/ReloadPrompt';
 import { appLogger } from './utils/logger';
+import { useMinistryData } from './hooks/useMinistryData';
 import { 
-  subscribeToEvents, 
   saveEvent, 
   saveBatchEvents,
   updateEventStatus, 
   deleteEvent,
-  subscribeToSongs, 
   saveSong, 
   saveBatchSongs,
   deleteSong,
   deleteRepertoireGroup,
   assignSongsToGroup,
-  subscribeToAdoptionSongs,
   saveAdoptionSong,
   voteAdoptionSong,
   approveAdoptionSong,
   rejectAdoptionSong,
   deleteAdoptionSong,
-  subscribeToMembers, 
   saveMember, 
   deleteMember, 
-  subscribeToTeams, 
   saveTeam, 
   deleteTeam,
-  subscribeToNotices,
   saveNotice,
   deleteNotice,
   togglePinNotice,
-  subscribeToChurchSettings,
-  saveChurchSettings,
-  DEFAULT_CHURCH_SETTINGS
+  saveChurchSettings
 } from './services/firestoreService';
 import {
-  subscribeToNotifications,
   syncExistingPushSubscription,
   notifyEventSaved,
   notifyPresenceChanged
 } from './services/notificationService';
 import { isSamePersonName } from './utils/avatar';
 import { createShareNoticeWhatsAppLink } from './utils/whatsapp';
-import { WorshipEvent, Song, Member, Team, TabType, ConfirmationStatus, AdoptionSong, AppNotification, TeamNotice, ChurchSettings } from './types';
+import { WorshipEvent, Song, Member, Team, TabType, ConfirmationStatus, AdoptionSong, TeamNotice, ChurchSettings } from './types';
 
 export function AppContent() {
   const { currentUser, userProfile, loading } = useAuth();
   const [activeTab, setActiveTab] = useState<TabType>('inicio');
-  const [events, setEvents] = useState<WorshipEvent[]>([]);
-  const [songs, setSongs] = useState<Song[]>([]);
-  const [adoptionSongs, setAdoptionSongs] = useState<AdoptionSong[]>([]);
-  const [members, setMembers] = useState<Member[]>([]);
-  const [teams, setTeams] = useState<Team[]>([]);
-  const [notices, setNotices] = useState<TeamNotice[]>([]);
-  const [churchSettings, setChurchSettings] = useState<ChurchSettings>(DEFAULT_CHURCH_SETTINGS);
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const {
+    events,
+    songs,
+    adoptionSongs,
+    members,
+    teams,
+    notices,
+    churchSettings,
+    notifications,
+  } = useMinistryData(currentUser);
   
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
@@ -85,31 +79,6 @@ export function AppContent() {
   const removeToast = (id: string) => {
     setToasts(prev => prev.filter(t => t.id !== id));
   };
-
-  // Assinatura reativa aos dados (Firestore / Local fallback)
-  useEffect(() => {
-    if (!currentUser) return; // Só tenta buscar dados do Firestore após estar autenticado
-
-    const unsubEvents = subscribeToEvents(data => setEvents(data));
-    const unsubSongs = subscribeToSongs(data => setSongs(data));
-    const unsubAdoptionSongs = subscribeToAdoptionSongs(data => setAdoptionSongs(data));
-    const unsubMembers = subscribeToMembers(data => setMembers(data));
-    const unsubTeams = subscribeToTeams(data => setTeams(data));
-    const unsubNotices = subscribeToNotices(data => setNotices(data));
-    const unsubChurchSettings = subscribeToChurchSettings(data => setChurchSettings(data));
-    const unsubNotifications = subscribeToNotifications(data => setNotifications(data));
-
-    return () => {
-      unsubEvents();
-      unsubSongs();
-      unsubAdoptionSongs();
-      unsubMembers();
-      unsubTeams();
-      unsubNotices();
-      unsubChurchSettings();
-      unsubNotifications();
-    };
-  }, [currentUser]);
 
   // Sincroniza silenciosamente a assinatura Push do aparelho quando o perfil e os membros carregam
   useEffect(() => {

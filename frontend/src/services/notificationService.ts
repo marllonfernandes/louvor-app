@@ -7,7 +7,7 @@ import {
   onSnapshot,
   arrayUnion
 } from 'firebase/firestore';
-import { db, isFirestoreAvailable } from '../config/firebase';
+import { auth, db, isFirestoreAvailable } from '../config/firebase';
 import {
   AppNotification,
   ConfirmationStatus,
@@ -21,7 +21,7 @@ import { formatDateBR, getEventSongItems, getSongMinisters } from '../utils/wors
 import { appLogger } from '../utils/logger';
 
 const FALLBACK_VAPID_PUBLIC_KEY =
-  'BCNy8yL_dyk1D-lCduCPAv5pm70BM_XDjjEQx8clv8RfZrVedAmvXNOnqbvAhmhb6qWN_j2wBNRWNWX5Bmtf9PA';
+  'BIdhJHJKC83YHCJWJMdchPzNLnLsKqX7Yne6DnRueNb1Vyo8lqiEQrov4P6Y8j1mX2K2Z4kU4HCiDaJ1Z9SPy3c';
 
 const NOTIFICATIONS_STORAGE_KEY = 'louvor_app_notifications';
 
@@ -287,9 +287,15 @@ export async function sendPushToSubscriptions(
   }
 
   try {
+    const idToken = await auth?.currentUser?.getIdToken().catch(() => null);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (idToken) {
+      headers['Authorization'] = `Bearer ${idToken}`;
+    }
+
     const response = await fetch('/api/push/send', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         subscriptions,
         notification: {

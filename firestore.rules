@@ -106,8 +106,11 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       // Qualquer integrante autenticado pode sugerir músicas
       allow create: if isAuthenticated();
-      // Integrantes podem votar e Líderes podem homologar/rejeitar
-      allow update: if isAuthenticated();
+      // Integrantes comuns só podem votar (votes); Líderes/Admins podem homologar/rejeitar/editar
+      allow update: if isEditorOrAdmin() || (
+        isAuthenticated() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
+      );
       // Apenas Líderes e Administradores podem excluir sugestões
       allow delete: if isEditorOrAdmin();
     }
@@ -118,8 +121,12 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated();
-      allow update: if isAuthenticated();
-      allow delete: if isAuthenticated();
+      // Integrantes só podem marcar como lida (readBy); Líderes/Admins podem editar/excluir
+      allow update: if isEditorOrAdmin() || (
+        isAuthenticated() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
+      );
+      allow delete: if isEditorOrAdmin();
     }
 
     // =========================================================================
@@ -127,7 +134,7 @@ service cloud.firestore {
     // =========================================================================
     match /notices/{noticeId} {
       allow read: if isAuthenticated();
-      allow create, update, delete: if isAuthenticated();
+      allow create, update, delete: if isEditorOrAdmin();
     }
 
     // =========================================================================
@@ -135,7 +142,7 @@ service cloud.firestore {
     // =========================================================================
     match /settings/{settingId} {
       allow read: if isAuthenticated();
-      allow create, update, delete: if isAuthenticated();
+      allow create, update, delete: if isEditorOrAdmin();
     }
   }
 }
